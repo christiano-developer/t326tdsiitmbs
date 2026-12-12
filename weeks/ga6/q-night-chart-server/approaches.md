@@ -28,6 +28,14 @@ Read from the chart parts of `exam-tds-2026-09-ga6.js` (server code not visible)
 **Why:** polling a flag needs no model, so a small script waits and starts the agent only when there is work.
 Publishing and submitting stay in the script so they behave the same every time and can scrub secrets.
 
+## Behaviour during a window
+
+- The deadline is re-read every 15 s; the agent is stopped about 75 s before it so publishing and submitting fit.
+- No deadline in the status: the agent writes the close time it sees on the page to `deadline.txt`; failing that,
+  the run continues until the status says closed (20 min per attempt).
+- Every new valid `report.json` is published and submitted straight away (at most once a minute): best score counts.
+- New attempts, with the grader's count as feedback, until full marks, closed window or no time (max 6).
+
 ## Using another agent
 
 The script only needs a command that takes a prompt, so `AGENT_CMD` can replace Claude Code. The browser stays the
@@ -44,5 +52,7 @@ agent's job: it brings its own tool for driving your Chrome, so the watcher inst
 
 - Status request from the Mac: OK.
 - Mock canvas chart with values only on hover: 12/12 from Terminal and 12/12 from the launchd job.
-- Publish + submit flow: dry run with stand-ins for the agent, the git remote and the exam server.
+- Publish from the launchd job to the real repo: passed (`selftest-…` folder).
+- Window logic: stand-ins for agent, git and exam server covering early submit, retries with feedback, moved deadline,
+  window closing and a page-read deadline.
 - Real chart and real submit: not yet.

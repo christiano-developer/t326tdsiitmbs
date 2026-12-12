@@ -36,7 +36,8 @@ Per user: the chart link (carries your email and sign-in token; keep it in `.env
 
 ## Status notes
 
-The watcher was installed on 2026-12-12 and passed a mock chart (12/12) from its background job.
+The watcher was installed on 2026-12-12 and passed a mock chart (12/12) from its background job, and pushed a
+dummy report to GitHub from it (publish test).
 The agent can be swapped with `AGENT_CMD`; only the default (Claude Code + Claude in Chrome) has been run. It has not yet seen
 the real chart, so nothing here is verified against the grader.
 

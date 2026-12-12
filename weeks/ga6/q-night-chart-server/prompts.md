@@ -52,3 +52,20 @@ without playright , like out implimenttaiom
 
 - **Result:** first try added Playwright presets; after the second message, kept the Chrome-based design and added
   `AGENT_CMD`. Other agents not yet run.
+
+---
+
+## P5
+
+- **Tool / model:** Claude (desktop app), Opus 5.5
+- **Goal:** review the whole implementation and close the gaps
+
+```text
+check agsin the whole implementation
+to adress Short windows can it be that is checks in realtime the dealine , and adpats
+missing dealine, it should adpat basd on what it reads and analyse when its open
+yes retry till the highest socre and or deadline
+```
+
+- **Result:** live deadline tracking, early and repeated submits, retries until full marks or time out, publish test.
+  Mock and publish tests passed from the launchd job.

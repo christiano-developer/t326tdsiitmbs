@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """GA6 chart watcher: poll every 30 s; when the chart opens run an agent CLI, publish, submit.
 
-  python watcher.py --check   one status request, then exit
-  python watcher.py --test    run the agent on a local mock chart (publishes nothing)
-  python watcher.py           watch forever (what launchd runs)
+  python watcher.py --check          one status request, then exit
+  python watcher.py --test           run the agent on a local mock chart (publishes nothing)
+  python watcher.py --publish-test   push a dummy report to the GitHub repo (submits nothing)
+  python watcher.py                  watch forever (what launchd runs)
+
+While it runs, create test.now or publish-test.now next to this file to run those tests from the job.
+
+During a window: the deadline is re-read every 15 s; any new valid report.json is submitted at once (best score
+counts), then the agent keeps improving; attempts repeat until full marks, the window closes, or time runs out.
 """
-import functools, json, os, re, shlex, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
+import functools, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http import server as httpserver
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,8 +22,14 @@ TOOLS = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "c
          "read_page", "get_page_text", "find", "javascript_tool")
 BASE = "https://exam.sanand.workers.dev"
 QID = "q-night-chart-server"
-POLL = 30
-FILES = ("report.json", "README.md", "extract.txt")
+POLL = 30            # idle polling, seconds
+WATCH = 15           # polling while the agent runs
+MARGIN = 75          # seconds kept free before the deadline to publish and submit
+RESUBMIT = 60        # at most one interim submit per this many seconds
+NO_DEADLINE = 1200   # agent time per attempt when no deadline is known
+MAX_ATTEMPTS = 6
+MIN_RUN = 60         # do not start an attempt with less agent time than this
+FILES = ("report.json", "README.md", "extract.txt", "deadline.txt")
 
 
 def log(msg):
@@ -57,14 +69,18 @@ def http(path, cfg, body=None):
         raise RuntimeError(f"HTTP {e.code} from {path}: {e.read()[:300].decode(errors='replace')}")
 
 
-def seconds_left(deadline):
-    if not deadline:
-        return 900
-    if isinstance(deadline, (int, float)):
-        end = deadline / 1000 if deadline > 1e11 else deadline
-    else:
-        end = datetime.fromisoformat(str(deadline).replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
-    return end - time.time()
+def to_epoch(deadline):
+    """Epoch seconds from a number (s or ms) or a date string; None if missing or unreadable."""
+    if deadline in (None, ""):
+        return None
+    try:
+        if isinstance(deadline, (int, float)) or re.fullmatch(r"\d+(\.\d+)?", str(deadline).strip()):
+            x = float(deadline)
+            return x / 1000 if x > 1e11 else x
+        d = datetime.fromisoformat(str(deadline).strip().replace("Z", "+00:00"))
+        return d.timestamp()  # naive times are taken as this Mac's local time
+    except ValueError:
+        return None
 
 
 def agent_command(prompt, cfg):
@@ -79,8 +95,8 @@ def agent_command(prompt, cfg):
     return ["claude", "--chrome", "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", allowed]
 
 
-def run_agent(work, chart_url, budget, feedback=""):
-    """The agent reads the chart and writes the three files into `work`."""
+def start_agent(work, chart_url, budget, feedback=""):
+    """Start the agent in `work` (its own process group) and return the process."""
     work.mkdir(parents=True, exist_ok=True)
     (work / "chart_url.txt").write_text(chart_url)
     for f in FILES:
@@ -93,12 +109,35 @@ def run_agent(work, chart_url, budget, feedback=""):
         time.sleep(3)
     cmd = agent_command(prompt, config())
     cmd[0] = shutil.which(cmd[0]) or cmd[0]
-    with open(work / "agent.log", "a") as out:
+    out = open(work / "agent.log", "a")
+    return subprocess.Popen(cmd, cwd=work, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                            start_new_session=True)
+
+
+def stop_agent(proc):
+    """Ask the agent to stop (SIGINT ends its turn), then kill it and its helpers if needed."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGINT)
+        proc.wait(20)
+    except ProcessLookupError:
+        return
+    except subprocess.TimeoutExpired:
         try:
-            subprocess.run(cmd, cwd=work, stdout=out, stderr=subprocess.STDOUT,
-                           stdin=subprocess.DEVNULL, timeout=budget, check=False)
-        except subprocess.TimeoutExpired:
-            log("agent ran out of time")
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+
+
+def run_agent(work, chart_url, budget, feedback=""):
+    proc = start_agent(work, chart_url, budget, feedback)
+    try:
+        proc.wait(budget)
+    except subprocess.TimeoutExpired:
+        log("agent ran out of time")
+        stop_agent(proc)
 
 
 def load_report(work):
@@ -109,6 +148,13 @@ def load_report(work):
     if not ok:
         raise ValueError("report.json must have a string assignment and integer values")
     return {"assignment": rep["assignment"], "values": rep["values"]}
+
+
+def try_report(work):
+    try:
+        return load_report(work)
+    except Exception:
+        return None  # missing, half-written or wrong shape
 
 
 def scrub(text, cfg):
@@ -125,51 +171,134 @@ def git(repo, *args):
                           timeout=90).stdout.strip()
 
 
-def publish(work, cfg):
+def publish(work, cfg, report=None):
+    """Commit report.json, README.md and extract.txt to the public repo; return the commit permalink."""
     repo, name = RUNS / "publish", cfg["GH_REPO"]
     if not repo.exists():
-        subprocess.run(["gh", "repo", "clone", name, str(repo)], check=True, timeout=90)
+        subprocess.run(["gh", "repo", "clone", name, str(repo)], check=True, capture_output=True, timeout=90)
     else:
         git(repo, "pull", "--quiet", "--rebase")
     dest = repo / work.name
     dest.mkdir(exist_ok=True)
-    (dest / "report.json").write_text(json.dumps(load_report(work), indent=2) + "\n")
+    (dest / "report.json").write_text(json.dumps(report or load_report(work), indent=2) + "\n")
     for f in ("README.md", "extract.txt"):
         src = work / f
         body = src.read_text(errors="replace") if src.exists() else "Extracted by an unattended coding agent.\n"
         (dest / f).write_text(scrub(body, cfg))
     git(repo, "add", "--", work.name)
-    git(repo, "commit", "--quiet", "-m", f"ga6 chart report {work.name}")
-    git(repo, "push", "--quiet", "origin", "HEAD")
+    if subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--quiet"]).returncode:
+        git(repo, "commit", "--quiet", "-m", f"ga6 chart report {work.name}")
+        git(repo, "push", "--quiet", "origin", "HEAD")
     return f"https://github.com/{name}/blob/{git(repo, 'rev-parse', 'HEAD')}/{work.name}/report.json"
 
 
 def handle_window(cfg, status):
-    deadline = status.get("deadline")
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     chart = f"{BASE}/questionData?" + urllib.parse.urlencode(
         {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "questionId": QID})
-    notify(f"Chart is open, {int(seconds_left(deadline) // 60)} min left. Starting the agent.")
-    feedback = ""
-    for attempt in range(1, 4):
-        budget = min(seconds_left(deadline) - 90, 900)
-        if budget < 60:
-            break
-        work = RUNS / f"{stamp}-try{attempt}"
+    st = {"deadline": status.get("deadline"), "active": True, "score": float(status.get("score") or 0),
+          "page_deadline": None}
+    work = None
+
+    def refresh():
         try:
-            run_agent(work, chart, budget, feedback)
-            link = publish(work, cfg)
-            res = http("/night-chart-submit", cfg,
-                       {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "url": link})
-            notify(f"Submitted: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}")
-            if res.get("total") and res.get("correct") == res.get("total"):
-                return True
-            feedback = f"the grader accepted only {res.get('correct')} of {res.get('total')} values."
+            s = http("/night-chart-status", cfg)
+            if s.get("deadline") != st["deadline"] and s.get("active"):
+                end = to_epoch(s.get("deadline"))
+                log("deadline now " + (f"{datetime.fromtimestamp(end):%H:%M:%S}" if end else "not given"))
+            st.update(deadline=s.get("deadline"), active=bool(s.get("active")), score=float(s.get("score") or 0))
         except Exception as e:
-            notify(f"Attempt {attempt} failed: {scrub(str(e), cfg)[:200]}")
-            feedback = f"the attempt failed with: {scrub(str(e), cfg)[:300]}"
+            log(f"status refresh failed (keeping last values): {scrub(str(e), cfg)[:150]}")
+
+    def left():
+        """Seconds to the deadline: from the status, else from deadline.txt the agent read off the page."""
+        if work is not None and (work / "deadline.txt").exists():
+            found = to_epoch((work / "deadline.txt").read_text().strip())
+            if found and found != st["page_deadline"]:
+                st["page_deadline"] = found
+                log(f"agent read a deadline off the page: {datetime.fromtimestamp(found):%H:%M:%S}")
+        end = to_epoch(st["deadline"]) or st["page_deadline"]
+        return None if end is None else end - time.time()
+
+    l0 = left()
+    notify(f"Chart is open, {f'{int(l0 // 60)} min left' if l0 is not None else 'no deadline given'}. Starting the agent.")
+    sent, sent_at, res = None, 0.0, None
+
+    def submit(rep):
+        nonlocal sent, sent_at
+        link = publish(work, cfg, rep)
+        r = http("/night-chart-submit", cfg, {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "url": link})
+        sent, sent_at = rep, time.time()
+        notify(f"Submitted: {r.get('correct')}/{r.get('total')} exact, best mark {r.get('score')}")
+        return r
+
+    def perfect(r):
+        return bool(r and r.get("total") and r.get("correct") == r.get("total")) or st["score"] >= 1
+
+    feedback = ""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        refresh()
+        l = left()
+        if not st["active"] or perfect(res) or (l is not None and l < MARGIN + MIN_RUN):
+            break
+        budget = l - MARGIN if l is not None else NO_DEADLINE
+        work = RUNS / f"{stamp}-try{attempt}"
+        log(f"attempt {attempt}: agent has {int(budget)} s")
+        try:
+            proc = start_agent(work, chart, budget, feedback)
+        except Exception as e:
+            notify(f"Attempt {attempt} could not start: {scrub(str(e), cfg)[:200]}")
+            feedback = f"the agent could not start: {scrub(str(e), cfg)[:200]}."
             time.sleep(10)
-    return False
+            continue
+        started, closed = time.time(), False
+        while True:
+            finished = proc.poll() is not None
+            rep = try_report(work)
+            if rep and rep != sent and (finished or time.time() - sent_at >= RESUBMIT):
+                try:
+                    res = submit(rep)
+                except Exception as e:
+                    notify(f"Submit failed: {scrub(str(e), cfg)[:200]}")
+                if perfect(res):
+                    stop_agent(proc)
+                    return True
+            if finished:
+                break
+            time.sleep(WATCH)
+            refresh()
+            l = left()
+            if not st["active"]:
+                log("window closed; stopping the agent")
+                stop_agent(proc)
+                closed = True
+                break
+            if (l is not None and l < MARGIN) or (l is None and time.time() - started > budget):
+                log("time is up; stopping the agent and submitting what it has")
+                stop_agent(proc)  # the next pass of the loop submits any final report
+        if closed:
+            break
+        if try_report(work) is None:
+            feedback = "it did not write a valid report.json in time. Write report.json early and update it."
+        elif res and try_report(work) == sent:
+            feedback = f"the grader accepted only {res.get('correct')} of {res.get('total')} values."
+    return perfect(res)
+
+
+def publish_test(cfg):
+    work = RUNS / f"selftest-{datetime.now():%Y%m%d-%H%M%S}"
+    work.mkdir(parents=True)
+    (work / "README.md").write_text("Publishing self-test of the GA6 watcher. Not a chart answer.\n")
+    (work / "extract.txt").write_text("No extraction: this checks that the watcher can push.\n")
+    try:
+        link = publish(work, cfg, {"assignment": "SELFTEST", "values": {"D01": 1}})
+        log(f"PUBLISH TEST PASSED: {link}")
+        return 0
+    except subprocess.CalledProcessError as e:
+        log(f"PUBLISH TEST FAILED: {e.cmd[:4]} {scrub(str(e.stderr or e.stdout or ''), cfg)[:300]}")
+    except Exception as e:
+        log(f"PUBLISH TEST FAILED: {scrub(str(e), cfg)[:300]}")
+    return 1
 
 
 def self_test():
@@ -185,10 +314,9 @@ def self_test():
     log("running the agent on the mock chart (a few minutes, watch Chrome)...")
     run_agent(work, f"http://127.0.0.1:{server.server_port}/mock.html", 600)
     server.shutdown()
-    try:
-        got = load_report(work)["values"]
-    except Exception as e:
-        log(f"TEST FAILED: {e}. See {work / 'agent.log'}")
+    got = (try_report(work) or {}).get("values")
+    if not got:
+        log(f"TEST FAILED: no valid report.json. See {work / 'agent.log'}")
         return 1
     right = sum(got.get(k) == v for k, v in truth.items())
     log(f"TEST {'PASSED' if right == len(truth) else 'FAILED'}: {right}/{len(truth)} exact. Log: {work / 'agent.log'}")
@@ -201,29 +329,33 @@ def main():
     if "--test" in sys.argv:
         return self_test()
     cfg = config()
+    if "--publish-test" in sys.argv:
+        return publish_test(cfg)
     if "--check" in sys.argv:
         s = http("/night-chart-status", cfg)
         log(f"status OK: active={s.get('active')} best score={s.get('score')}")
         return 0
     log("watching")
-    done, beat, errors = None, 0, 0
+    handled, beat, errors = False, 0, 0
     while True:
-        flag = HERE / "test.now"  # create this file to run the mock test from the background job
-        if flag.exists():
-            flag.unlink()
-            try:
-                self_test()
-            except Exception as e:
-                log(f"TEST FAILED: {e}")
+        for name, job in (("test.now", self_test), ("publish-test.now", lambda: publish_test(cfg))):
+            flag = HERE / name
+            if flag.exists():
+                flag.unlink()
+                try:
+                    job()
+                except Exception as e:
+                    log(f"{name} failed: {scrub(str(e), cfg)[:200]}")
         try:
             s = http("/night-chart-status", cfg)
             errors = 0
             if time.time() - beat > 3600:
                 log(f"alive: active={s.get('active')} best score={s.get('score')}")
                 beat = time.time()
-            key = str(s.get("deadline"))
-            if s.get("active") and key != done and float(s.get("score") or 0) < 1:
-                done = key  # one set of up to 3 attempts per window
+            if not s.get("active"):
+                handled = False  # the next window gets a fresh run
+            elif not handled and float(s.get("score") or 0) < 1:
+                handled = True
                 handle_window(cfg, s)
         except Exception as e:
             errors += 1
