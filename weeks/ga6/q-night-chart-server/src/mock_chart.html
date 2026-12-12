@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Mock revenue chart</title>
+<h1>Daily revenue (USD)</h1><p>Assignment ID: MOCK-0001. Hover a bar to see the date code and exact revenue.</p>
+<canvas id="c" width="760" height="320"></canvas><div id="tip" role="status">&nbsp;</div>
+<script>
+const d=__DATA__,c=document.getElementById('c'),g=c.getContext('2d');
+d.forEach(([k,v],i)=>{const h=v/60000*290;g.fillStyle='#36c';g.fillRect(i*62+10,300-h,44,h);g.fillStyle='#000';g.fillText(k,i*62+22,314)});
+c.onmousemove=e=>{const x=e.offsetX-10,i=Math.floor(x/62);if(d[i]&&x%62<44)document.getElementById('tip').textContent=d[i][0]+': $'+d[i][1].toLocaleString('en-US')};
+</script>

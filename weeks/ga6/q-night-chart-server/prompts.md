@@ -1,0 +1,39 @@
+# Prompt log — q-night-chart-server
+
+## P1
+
+- **Tool / model:** Claude (desktop app), Sonnet 5.5
+- **Goal:** understand the question and set up something that does it unattended on the Mac
+
+```text
+check this question out
+i want to set this up on the mac, how can i create a agent that watches it
+```
+
+- **Result:** worked. Wrote a polling watcher that starts Claude Code with Playwright.
+- **Next:** use a browser MCP instead of Playwright.
+
+---
+
+## P2
+
+- **Tool / model:** Claude (desktop app), Sonnet 5.5
+- **Goal:** drive the real Chrome
+
+```text
+eh its using playwirght , cna you not just use the MCP way?
+```
+
+- **Result:** worked. Switched to `claude --chrome -p` with only Claude in Chrome tools plus file read/write.
+- **Next:** install and test.
+
+---
+
+## P3
+
+- **Tool / model:** Claude Code (`-p`), the unattended agent
+- **Goal:** extract the values
+
+The exact prompt is [src/prompt.md](src/prompt.md).
+
+- **Result:** 12/12 on the mock chart, twice. Real chart not seen yet.
