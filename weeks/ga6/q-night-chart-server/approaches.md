@@ -36,6 +36,15 @@ Publishing and submitting stay in the script so they behave the same every time 
 - Every new valid `report.json` is published and submitted straight away (at most once a minute): best score counts.
 - New attempts, with the grader's count as feedback, until full marks, closed window or no time (max 6).
 
+## Keeping up with the page
+
+- The question script (`exam-tds-2026-09-ga6.js`) is public. The watcher reads this question's part at start, hourly,
+  when a window opens and after repeated status failures: it notifies on text changes (`question.txt`), follows
+  renamed status/submit/chart paths, and passes the live text to the agent, which wins over `prompt.md`.
+- A different report format is published as written only when the agent explains it in `changes.txt`.
+- Each agent run is its own Claude Code session, so its own Chrome tab group. After every attempt the watcher closes
+  tabs on the chart page or the mock page with AppleScript, which also removes the empty groups and windows.
+
 ## Using another agent
 
 The script only needs a command that takes a prompt, so `AGENT_CMD` can replace Claude Code. The browser stays the

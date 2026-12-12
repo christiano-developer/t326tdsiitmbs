@@ -69,3 +69,19 @@ yes retry till the highest socre and or deadline
 
 - **Result:** live deadline tracking, early and repeated submits, retries until full marks or time out, publish test.
   Mock and publish tests passed from the launchd job.
+
+---
+
+## P6
+
+- **Tool / model:** Claude (desktop app), Opus 5.5
+- **Goal:** follow page changes; stop tab groups piling up
+
+```text
+Changes to the question while it works on the q itself it can re read the page again
+Changes to the status endpoint this too it can infer when it its solving the question
+nah that will eat my up ram and clog the system how can we adress this
+```
+
+- **Result:** question script watched without AI (an agent can't spot a moved status endpoint, since it only starts
+  once the status says open); tabs closed after each attempt. Mock and publish tests passed from the job.
