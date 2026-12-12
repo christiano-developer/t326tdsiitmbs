@@ -28,12 +28,10 @@ Read from the chart parts of `exam-tds-2026-09-ga6.js` (server code not visible)
 **Why:** polling a flag needs no model, so a small script waits and starts the agent only when there is work.
 Publishing and submitting stay in the script so they behave the same every time and can scrub secrets.
 
-## Agent-neutral version
+## Using another agent
 
-The watcher only needs a command that takes a prompt, drives a browser and writes files, so the agent is a setting.
-Playwright MCP is the default browser because Claude Code, Codex CLI and Gemini CLI can all attach it. It runs
-headless with an empty profile, relying on the chart link's own parameters for access (not verified on the real
-chart). Option D (own Chrome) stays as `AGENT=claude-chrome`.
+The script only needs a command that takes a prompt, so `AGENT_CMD` can replace Claude Code. The browser stays the
+agent's job: it brings its own tool for driving your Chrome, so the watcher installs no browser of its own.
 
 ## Gotchas hit
 

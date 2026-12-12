@@ -6,19 +6,11 @@ DIR="$PWD"
 LABEL=com.tds.ga6watcher
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
-# AGENT=claude (default) | claude-chrome | codex | gemini | custom
-[ -n "${AGENT:-}" ] || { [ -f .env ] && AGENT="$(sed -n 's/^AGENT=//p' .env)"; } || true
-AGENT="${AGENT:-claude}"
-export AGENT
-case "$AGENT" in
-  claude) NEEDS="claude npx" ;;
-  claude-chrome) NEEDS="claude" ;;
-  codex) NEEDS="codex npx" ;;
-  gemini) NEEDS="gemini npx" ;;
-  custom) NEEDS="" ;;
-  *) echo "Unknown AGENT=$AGENT"; exit 1 ;;
-esac
-for c in python3 git gh $NEEDS; do
+# Default agent: Claude Code with Claude in Chrome. For another CLI: AGENT_CMD='tool run {prompt}' bash install.sh
+[ -n "${AGENT_CMD:-}" ] || { [ -f .env ] && AGENT_CMD="$(sed -n 's/^AGENT_CMD=//p' .env)"; } || true
+AGENT_BIN="${AGENT_CMD:-claude}"; AGENT_BIN="${AGENT_BIN%% *}"
+export AGENT_CMD="${AGENT_CMD:-}"
+for c in python3 git gh "$AGENT_BIN"; do
   command -v "$c" >/dev/null || { echo "Missing: $c. Install it, then rerun."; exit 1; }
 done
 gh auth status >/dev/null 2>&1 || { echo "Run: gh auth login"; exit 1; }
@@ -40,9 +32,10 @@ with open(os.open(".env", os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
 PY
 fi
 
-# remember the agent for the background job
-{ grep -v '^AGENT=' .env; echo "AGENT=$AGENT"; } > .env.tmp
-cat .env.tmp > .env; rm .env.tmp
+if [ -n "$AGENT_CMD" ]; then  # remember it for the background job
+  { grep -v '^AGENT_CMD=' .env; echo "AGENT_CMD=$AGENT_CMD"; } > .env.tmp
+  cat .env.tmp > .env; rm .env.tmp
+fi
 
 REPO="$(sed -n 's/^GH_REPO=//p' .env)"
 gh repo view "$REPO" >/dev/null 2>&1 || gh repo create "$REPO" --public --add-readme

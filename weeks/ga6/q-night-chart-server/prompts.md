@@ -47,6 +47,8 @@ The exact prompt is [src/prompt.md](src/prompt.md).
 
 ```text
 can you update teh solution to a general form so any AI LLM/agent service can do it from the CLI thing
+without playright , like out implimenttaiom
 ```
 
-- **Result:** agent made a setting (`claude`, `claude-chrome`, `codex`, `gemini`, `custom`). New presets not yet run.
+- **Result:** first try added Playwright presets; after the second message, kept the Chrome-based design and added
+  `AGENT_CMD`. Other agents not yet run.
