@@ -6,7 +6,19 @@ DIR="$PWD"
 LABEL=com.tds.ga6watcher
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
-for c in python3 git gh claude; do
+# AGENT=claude (default) | claude-chrome | codex | gemini | custom
+[ -n "${AGENT:-}" ] || { [ -f .env ] && AGENT="$(sed -n 's/^AGENT=//p' .env)"; } || true
+AGENT="${AGENT:-claude}"
+export AGENT
+case "$AGENT" in
+  claude) NEEDS="claude npx" ;;
+  claude-chrome) NEEDS="claude" ;;
+  codex) NEEDS="codex npx" ;;
+  gemini) NEEDS="gemini npx" ;;
+  custom) NEEDS="" ;;
+  *) echo "Unknown AGENT=$AGENT"; exit 1 ;;
+esac
+for c in python3 git gh $NEEDS; do
   command -v "$c" >/dev/null || { echo "Missing: $c. Install it, then rerun."; exit 1; }
 done
 gh auth status >/dev/null 2>&1 || { echo "Run: gh auth login"; exit 1; }
@@ -27,6 +39,10 @@ with open(os.open(".env", os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
     f.write(f"EMAIL={q['email'][0]}\nQUIZ_SIGN={q['quizSign'][0]}\nGH_REPO={os.environ['REPO']}\n")
 PY
 fi
+
+# remember the agent for the background job
+{ grep -v '^AGENT=' .env; echo "AGENT=$AGENT"; } > .env.tmp
+cat .env.tmp > .env; rm .env.tmp
 
 REPO="$(sed -n 's/^GH_REPO=//p' .env)"
 gh repo view "$REPO" >/dev/null 2>&1 || gh repo create "$REPO" --public --add-readme

@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""GA6 chart watcher: poll every 30 s; when the chart opens run Claude Code, publish, submit.
+"""GA6 chart watcher: poll every 30 s; when the chart opens run an agent CLI, publish, submit.
 
   python watcher.py --check   one status request, then exit
-  python watcher.py --test    run Claude Code on a local mock chart (publishes nothing)
+  python watcher.py --test    run the agent on a local mock chart (publishes nothing)
   python watcher.py           watch forever (what launchd runs)
 """
-import functools, json, os, re, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
+import functools, json, os, re, shlex, shutil, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http import server as httpserver
 from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUNS = Path(os.environ.get("GA6_RUNS", str(Path.home() / "tds-ga6-runs")))
-TOOLS = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "computer",
-         "read_page", "get_page_text", "find", "javascript_tool")
 BASE = "https://exam.sanand.workers.dev"
 QID = "q-night-chart-server"
 POLL = 30
@@ -33,10 +31,11 @@ def notify(msg):
 
 def config():
     env = {}
-    for line in (HERE / ".env").read_text().splitlines():
-        if "=" in line and not line.startswith("#"):
-            k, v = line.split("=", 1)
-            env[k.strip()] = v.strip()
+    if (HERE / ".env").exists():
+        for line in (HERE / ".env").read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip()
     return env
 
 
@@ -66,8 +65,48 @@ def seconds_left(deadline):
     return end - time.time()
 
 
+BROWSER = ["npx", "-y", "@playwright/mcp@latest", "--headless", "--isolated"]
+CHROME_TOOLS = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "computer",
+                "read_page", "get_page_text", "find", "javascript_tool")
+
+
+def agent_command(prompt, work, cfg):
+    """Command line for the chosen agent. Each needs: a one-shot mode, a browser tool, file writing."""
+    agent = os.environ.get("AGENT") or cfg.get("AGENT") or "claude"
+    server = {"command": BROWSER[0], "args": BROWSER[1:]}
+    if agent == "claude":  # Claude Code + Playwright MCP
+        (work / "mcp.json").write_text(json.dumps({"mcpServers": {"playwright": server}}))
+        return ["claude", "-p", prompt, "--mcp-config", "mcp.json", "--strict-mcp-config",
+                "--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Edit,mcp__playwright"]
+    if agent == "claude-chrome":  # Claude Code driving your own signed-in Chrome
+        if sys.platform == "darwin":
+            subprocess.run(["open", "-g", "-a", "Google Chrome"], check=False)
+            time.sleep(3)
+        allowed = ["Read", "Write", "Edit"] + [f"mcp__claude-in-chrome__{t}" for t in CHROME_TOOLS]
+        return ["claude", "--chrome", "-p", prompt, "--permission-mode", "acceptEdits",
+                "--allowedTools", ",".join(allowed)]
+    if agent == "codex":  # OpenAI Codex CLI + Playwright MCP
+        opts = [f"mcp_servers.playwright.command={json.dumps(server['command'])}",
+                f"mcp_servers.playwright.args={json.dumps(server['args'])}",
+                'mcp_servers.playwright.default_tools_approval_mode="approve"']
+        flags = [x for o in opts for x in ("-c", o)]
+        return ["codex", "exec", "--skip-git-repo-check", "--sandbox", "workspace-write", *flags, prompt]
+    if agent == "gemini":  # Gemini CLI + Playwright MCP
+        (work / ".gemini").mkdir(exist_ok=True)
+        (work / ".gemini" / "settings.json").write_text(
+            json.dumps({"mcpServers": {"playwright": {**server, "trust": True}}}))
+        return ["gemini", "-p", prompt, "--approval-mode", "auto_edit",
+                "--allowed-mcp-server-names", "playwright"]
+    if agent == "custom":  # any other CLI: AGENT_CMD=mytool run {prompt}
+        parts = shlex.split(cfg.get("AGENT_CMD", ""))
+        if "{prompt}" not in parts:
+            raise ValueError("AGENT_CMD in .env must contain {prompt} as its own word")
+        return [prompt if p == "{prompt}" else p for p in parts]
+    raise ValueError(f"unknown AGENT: {agent}")
+
+
 def run_agent(work, chart_url, budget, feedback=""):
-    """Claude Code reads the chart and writes the three files into `work`."""
+    """The agent reads the chart and writes the three files into `work`."""
     work.mkdir(parents=True, exist_ok=True)
     (work / "chart_url.txt").write_text(chart_url)
     for f in FILES:
@@ -75,16 +114,14 @@ def run_agent(work, chart_url, budget, feedback=""):
     prompt = (HERE / "prompt.md").read_text().replace("{SECONDS}", str(int(budget)))
     if feedback:
         prompt += "\n\nPrevious attempt: " + feedback + " Find what was wrong and extract again with a different method."
-    allowed = ",".join(["Read", "Write", "Edit"] + [f"mcp__claude-in-chrome__{t}" for t in TOOLS])
-    if sys.platform == "darwin":
-        subprocess.run(["open", "-g", "-a", "Google Chrome"], check=False)
-        time.sleep(3)
-    cmd = [shutil.which("claude") or "claude", "--chrome", "-p", prompt,
-           "--permission-mode", "acceptEdits",
-           "--allowedTools", allowed]
+    cfg = config()
+    cmd = agent_command(prompt, work, cfg)
+    cmd[0] = shutil.which(cmd[0]) or cmd[0]
+    # other .env entries (for example an API key your agent needs) reach the agent; the sign-in values do not
+    extra = {k: v for k, v in cfg.items() if k not in ("EMAIL", "QUIZ_SIGN", "GH_REPO", "AGENT", "AGENT_CMD")}
     with open(work / "agent.log", "a") as out:
         try:
-            subprocess.run(cmd, cwd=work, stdout=out, stderr=subprocess.STDOUT,
+            subprocess.run(cmd, cwd=work, env={**os.environ, **extra}, stdout=out, stderr=subprocess.STDOUT,
                            stdin=subprocess.DEVNULL, timeout=budget, check=False)
         except subprocess.TimeoutExpired:
             log("agent ran out of time")
@@ -103,7 +140,8 @@ def load_report(work):
 def scrub(text, cfg):
     """Remove sign-in links, tokens and identifiers before anything goes public."""
     text = re.sub(r"https?://exam\.sanand\.workers\.dev\S*", "<chart-url>", text)
-    for secret in (cfg["QUIZ_SIGN"], cfg["EMAIL"], cfg["EMAIL"].split("@")[0]):
+    private = [v for k, v in cfg.items() if k not in ("GH_REPO", "AGENT", "AGENT_CMD") and len(v) > 5]
+    for secret in (x for x in (*private, cfg["EMAIL"].split("@")[0]) if len(x) > 3):
         for form in (secret, urllib.parse.quote(secret, safe="")):
             text = text.replace(form, "<redacted>")
     return text
@@ -171,7 +209,7 @@ def self_test():
     handler = functools.partial(httpserver.SimpleHTTPRequestHandler, directory=str(work))
     server = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    log("running Claude Code on the mock chart (a few minutes, watch Chrome)...")
+    log("running the agent on the mock chart (a few minutes)...")
     run_agent(work, f"http://127.0.0.1:{server.server_port}/mock.html", 600)
     server.shutdown()
     try:

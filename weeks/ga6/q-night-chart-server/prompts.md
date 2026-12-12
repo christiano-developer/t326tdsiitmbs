@@ -37,3 +37,16 @@ eh its using playwirght , cna you not just use the MCP way?
 The exact prompt is [src/prompt.md](src/prompt.md).
 
 - **Result:** 12/12 on the mock chart, twice. Real chart not seen yet.
+
+---
+
+## P4
+
+- **Tool / model:** Claude (desktop app), Sonnet 5.5
+- **Goal:** make it work with any agent
+
+```text
+can you update teh solution to a general form so any AI LLM/agent service can do it from the CLI thing
+```
+
+- **Result:** agent made a setting (`claude`, `claude-chrome`, `codex`, `gemini`, `custom`). New presets not yet run.

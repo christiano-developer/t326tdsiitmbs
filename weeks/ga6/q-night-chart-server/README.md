@@ -36,7 +36,8 @@ Per user: the chart link (carries your email and sign-in token; keep it in `.env
 
 ## Status notes
 
-The watcher was installed on 2026-12-12 and passed a mock chart (12/12) from its background job. It has not yet seen
+The watcher was installed on 2026-12-12 with `claude-chrome` and passed a mock chart (12/12) from its background job.
+It was then generalised to other agent CLIs; those presets have not been run. It has not yet seen
 the real chart, so nothing here is verified against the grader.
 
 ## Files
