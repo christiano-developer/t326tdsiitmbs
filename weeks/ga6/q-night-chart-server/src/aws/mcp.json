@@ -1,0 +1,3 @@
+{"mcpServers": {"playwright": {"command": "/opt/node22/bin/node",
+  "args": ["/opt/ga6/node_modules/@playwright/mcp/cli.js", "--headless", "--isolated", "--browser", "chromium",
+           "--viewport-size", "1400x900", "--output-dir", "/home/ga6/tds-ga6-runs/playwright"]}}}

@@ -1,5 +1,8 @@
 # GA6 chart watcher
 
+> Now running on the Project 2 AWS EC2 box (headless Chromium, systemd): see [aws/README.md](aws/README.md).
+> The Mac setup below still works.
+
 A small script polls every 30 s. When the chart opens it runs an AI agent CLI that reads the chart in your own
 Chrome; the script then pushes the result to a public GitHub repo and submits the commit link.
 

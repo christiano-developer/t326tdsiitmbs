@@ -4,7 +4,7 @@
   python watcher.py --check          one status request, then exit
   python watcher.py --test           run the agent on a local mock chart (publishes nothing)
   python watcher.py --publish-test   push a dummy report to the GitHub repo (submits nothing)
-  python watcher.py                  watch forever (what launchd runs)
+  python watcher.py                  watch forever (what launchd / systemd runs)
 
 While it runs, create test.now or publish-test.now next to this file to run those tests from the job.
 
@@ -41,6 +41,12 @@ def log(msg):
 
 def notify(msg):
     log(msg)
+    if os.environ.get("NOTIFY_FILE"):  # Linux box: the Telegram agent forwards these lines to Saved Messages
+        try:
+            with open(os.environ["NOTIFY_FILE"], "a") as f:
+                f.write(" ".join(str(msg).split()) + "\n")
+        except OSError as e:
+            log(f"could not queue the notification: {e}")
     if sys.platform == "darwin":
         script = f'display notification {json.dumps(msg)} with title "TDS GA6" sound name "Glass"'
         subprocess.run(["osascript", "-e", script], check=False)
@@ -132,7 +138,7 @@ def to_epoch(deadline):
             x = float(deadline)
             return x / 1000 if x > 1e11 else x
         d = datetime.fromisoformat(str(deadline).strip().replace("Z", "+00:00"))
-        return d.timestamp()  # naive times are taken as this Mac's local time
+        return d.timestamp()  # naive times are taken as local time (TZ=Asia/Kolkata on the server)
     except ValueError:
         return None
 
@@ -145,6 +151,11 @@ def agent_command(prompt, cfg):
         if "{prompt}" not in parts:
             raise ValueError("AGENT_CMD must contain {prompt} as its own word")
         return [prompt if p == "{prompt}" else p for p in parts]
+    if sys.platform != "darwin":  # Linux server: headless Chromium through the Playwright MCP (MCP_CONFIG)
+        mcp = os.environ.get("MCP_CONFIG") or cfg.get("MCP_CONFIG") or str(HERE / "mcp.json")
+        return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--strict-mcp-config",
+                "--mcp-config", mcp, "--allowedTools", "Read,Write,Edit,mcp__playwright",
+                "--disallowedTools", "Bash,WebFetch,WebSearch,Task,NotebookEdit"]
     allowed = ",".join(["Read", "Write", "Edit"] + [f"mcp__claude-in-chrome__{t}" for t in TOOLS])
     return ["claude", "--chrome", "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", allowed]
 
@@ -155,7 +166,8 @@ def start_agent(work, chart_url, budget, feedback=""):
     (work / "chart_url.txt").write_text(chart_url)
     for f in FILES:
         (work / f).unlink(missing_ok=True)
-    prompt = (HERE / "prompt.md").read_text().replace("{SECONDS}", str(int(budget)))
+    pfile = HERE / ("prompt.md" if sys.platform == "darwin" or not (HERE / "prompt-linux.md").exists() else "prompt-linux.md")
+    prompt = pfile.read_text().replace("{SECONDS}", str(int(budget)))
     if QUESTION["text"]:
         prompt += ("\n\nCurrent text of this question on the exam page, read just now. Where it differs from the "
                    "instructions above, it wins; if the required output changed, follow it and explain the change in "
@@ -262,7 +274,11 @@ def publish(work, cfg, report=None):
     """Commit report.json, README.md and extract.txt to the public repo; return the commit permalink."""
     repo, name = RUNS / "publish", cfg["GH_REPO"]
     if not repo.exists():
-        subprocess.run(["gh", "repo", "clone", name, str(repo)], check=True, capture_output=True, timeout=90)
+        if shutil.which("gh"):
+            subprocess.run(["gh", "repo", "clone", name, str(repo)], check=True, capture_output=True, timeout=90)
+        else:  # Linux box: SSH deploy key with write access to this one repo
+            subprocess.run(["git", "clone", "--quiet", f"git@github.com:{name}.git", str(repo)], check=True,
+                           capture_output=True, timeout=90)
     else:
         git(repo, "pull", "--quiet", "--rebase")
     dest = repo / work.name
@@ -403,7 +419,7 @@ def self_test():
     handler = functools.partial(httpserver.SimpleHTTPRequestHandler, directory=str(work))
     server = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    log("running the agent on the mock chart (a few minutes, watch Chrome)...")
+    log("running the agent on the mock chart (a few minutes)...")
     run_agent(work, f"http://127.0.0.1:{server.server_port}/{MOCK_PAGE}", 600)
     server.shutdown()
     close_agent_tabs()
