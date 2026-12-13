@@ -233,3 +233,24 @@ pbcopy < weeks/ga0/<q-id>/src/<file>
 curl -sL https://exam.sanand.workers.dev/exam-tds-2026-09-ga0.js -o /tmp/ga0.js
 grep -o 'outside tolerance' /tmp/ga0.js   # then read the surrounding check function
 ```
+
+### Project 2 agent (AWS EC2 + SSM)
+
+```bash
+# Box status / logs (Session Manager shell on the tds-agent instance)
+systemctl status tds-agent --no-pager
+journalctl -u tds-agent -f
+sudo tail -n 50 /opt/agent/logs/events.jsonl
+
+# Re-login Telegram only / Claude only
+sudo /opt/agent/login.sh
+sudo -iu agent /home/agent/.local/bin/claude      # full path; ~ expands to the caller's home
+
+# Prove the sandbox still holds
+sudo bash projects/p2/q-telegram-agent/src/sandbox-selftest.sh
+
+# Find the instance + check SSM reachability (AWS CLI, ap-south-1)
+aws ec2 describe-instances --region ap-south-1 --filters Name=tag:Project,Values=tds-agent \
+  --query 'Reservations[].Instances[].[InstanceId,State.Name]' --output text
+aws ssm describe-instance-information --region ap-south-1 --query 'InstanceInformationList[].[InstanceId,PingStatus]' --output text
+```

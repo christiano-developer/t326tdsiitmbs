@@ -1,0 +1,65 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "ReadOnly", "Effect": "Allow",
+      "Action": ["ec2:Describe*", "ssm:Describe*", "ssm:Get*", "ssm:List*",
+                 "budgets:ViewBudget", "sts:GetCallerIdentity"],
+      "Resource": "*" },
+
+    { "Sid": "LaunchOnlySmallTaggedInMumbai", "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:ap-south-1:*:instance/*",
+      "Condition": {
+        "StringEquals": { "aws:RequestTag/Project": "tds-agent" },
+        "StringLike":   { "ec2:InstanceType": ["t4g.micro", "t4g.small"] } } },
+
+    { "Sid": "LaunchSupportingResources", "Effect": "Allow",
+      "Action": "ec2:RunInstances",
+      "Resource": [
+        "arn:aws:ec2:ap-south-1::image/*",
+        "arn:aws:ec2:ap-south-1:*:volume/*",
+        "arn:aws:ec2:ap-south-1:*:network-interface/*",
+        "arn:aws:ec2:ap-south-1:*:subnet/*",
+        "arn:aws:ec2:ap-south-1:*:security-group/*" ] },
+
+    { "Sid": "TagOnlyAtCreate", "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:ap-south-1:*:*/*",
+      "Condition": { "StringEquals": { "ec2:CreateAction": ["RunInstances", "CreateSecurityGroup"] } } },
+
+    { "Sid": "ManageOnlyTaggedInstances", "Effect": "Allow",
+      "Action": ["ec2:StartInstances", "ec2:StopInstances",
+                 "ec2:RebootInstances", "ec2:TerminateInstances"],
+      "Resource": "arn:aws:ec2:ap-south-1:*:instance/*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/Project": "tds-agent" } } },
+
+    { "Sid": "SecurityGroupNoInbound", "Effect": "Allow",
+      "Action": ["ec2:CreateSecurityGroup"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "aws:RequestedRegion": "ap-south-1" } } },
+
+    { "Sid": "PassOnlyAgentRole", "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::*:role/tds-agent-ec2-role",
+      "Condition": { "StringEquals": { "iam:PassedToService": "ec2.amazonaws.com" } } },
+
+    { "Sid": "SSMOnlyOnTaggedInstances", "Effect": "Allow",
+      "Action": ["ssm:SendCommand", "ssm:StartSession"],
+      "Resource": "arn:aws:ec2:ap-south-1:*:instance/*",
+      "Condition": { "StringEquals": { "aws:ResourceTag/Project": "tds-agent" } } },
+
+    { "Sid": "SSMDocuments", "Effect": "Allow",
+      "Action": ["ssm:SendCommand", "ssm:StartSession"],
+      "Resource": [
+        "arn:aws:ssm:ap-south-1::document/AWS-RunShellScript",
+        "arn:aws:ssm:ap-south-1:*:document/SSM-SessionManagerRunShell" ] },
+
+    { "Sid": "SSMResults", "Effect": "Allow",
+      "Action": ["ssm:GetCommandInvocation", "ssm:TerminateSession", "ssm:ResumeSession"],
+      "Resource": "*" },
+
+    { "Sid": "BudgetAlert", "Effect": "Allow",
+      "Action": ["budgets:ModifyBudget"],
+      "Resource": "*" }
+  ]
+}

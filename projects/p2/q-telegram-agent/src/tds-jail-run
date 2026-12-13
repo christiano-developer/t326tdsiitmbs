@@ -1,0 +1,131 @@
+#!/usr/bin/python3 -I
+"""Root-owned sandbox runner. Reads a JSON spec on stdin, validates and clamps it,
+runs the command inside nsjail (inside a systemd memory-limited scope) as uid 99999,
+prints a JSON result. Invoked by the agent via: sudo /usr/local/sbin/tds-jail-run
+The agent cannot widen these limits: everything is enforced here."""
+import json, os, re, shutil, subprocess, sys, uuid
+
+IMAGES = {"base": "/srv/jails/base", "tools": "/srv/jails/tools"}
+MAX_TIME, MAX_MEM, MAX_OUT = 120, 1024, 8000
+MAX_FILES, MAX_FILE_BYTES = 20, 512 * 1024
+WORK_ROOT = "/srv/work"
+RUN_UID = 99999
+
+
+def fail(msg):
+    print(json.dumps({"ok": False, "error": msg}))
+    sys.exit(0)
+
+
+def validate(spec):
+    if not isinstance(spec, dict):
+        fail("spec must be an object")
+    image = spec.get("image", "tools")
+    if image not in IMAGES:
+        fail(f"image must be one of {sorted(IMAGES)}")
+    network = spec.get("network", "none")
+    if network not in ("none", "on"):
+        fail("network must be 'none' or 'on'")
+    try:
+        t = max(1, min(int(spec.get("time_s", 30)), MAX_TIME))
+        mem = max(64, min(int(spec.get("mem_mb", 512)), MAX_MEM))
+    except (TypeError, ValueError):
+        fail("time_s and mem_mb must be integers")
+    cmd = spec.get("cmd")
+    if not (isinstance(cmd, list) and cmd and all(isinstance(c, str) for c in cmd)):
+        fail("cmd must be a non-empty list of strings")
+    if sum(len(c) for c in cmd) > 20000:
+        fail("cmd too long")
+    files = spec.get("files") or {}
+    if not isinstance(files, dict) or len(files) > MAX_FILES:
+        fail(f"files must be an object with at most {MAX_FILES} entries")
+    clean = {}
+    for name, content in files.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9._-][A-Za-z0-9._/-]{0,120}", name) \
+                or ".." in name.split("/") or name.startswith("/"):
+            fail(f"bad file name: {name!r}")
+        if not isinstance(content, str) or len(content.encode()) > MAX_FILE_BYTES:
+            fail(f"bad or too large file: {name!r}")
+        clean[name] = content
+    return image, network, t, mem, cmd, clean
+
+
+def main():
+    try:
+        spec = json.loads(sys.stdin.read(4 * 1024 * 1024))
+    except Exception as e:
+        fail(f"invalid JSON: {e}")
+    image, network, t, mem, cmd, files = validate(spec)
+    if "/" not in cmd[0]:   # nsjail does not search PATH: resolve inside the image
+        for d in ("/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"):
+            if os.path.isfile(IMAGES[image] + d + "/" + cmd[0]):
+                cmd = [d + "/" + cmd[0]] + cmd[1:]
+                break
+        else:
+            fail(f"command not found in image {image!r}: {cmd[0]}")
+
+    run_id = uuid.uuid4().hex[:12]
+    work = os.path.join(WORK_ROOT, run_id)
+    os.makedirs(work, mode=0o700)
+    for name, content in files.items():
+        p = os.path.join(work, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8", newline="") as f:  # written exactly, no newline added
+            f.write(content)
+    for root, dirs, fs in os.walk(work):
+        for n in [root] + [os.path.join(root, x) for x in dirs + fs]:
+            os.chown(n, RUN_UID, RUN_UID)
+
+    nsjail = [
+        "/usr/local/bin/nsjail", "-Mo", "--really_quiet",
+        "--chroot", IMAGES[image],
+        # inside:outside mapping -> unprivileged uid on the host too (plain "--user N" maps to host root!)
+        "--user", f"{RUN_UID}:{RUN_UID}", "--group", f"{RUN_UID}:{RUN_UID}",
+        "--hostname", "sandbox",
+        "--bindmount", f"{work}:/work", "--cwd", "/work",
+        "--tmpfsmount", "/tmp",
+        "--bindmount_ro", "/dev/null", "--bindmount_ro", "/dev/urandom", "--bindmount_ro", "/dev/zero",
+        "--time_limit", str(t),
+        "--rlimit_as", "inf", "--rlimit_cpu", str(t), "--rlimit_fsize", "64",
+        "--rlimit_nofile", "256", "--rlimit_nproc", "128",
+        "--env", "PATH=/usr/local/bin:/usr/bin:/bin", "--env", "HOME=/work",
+        "--env", "LANG=C.UTF-8", "--env", "PYTHONDONTWRITEBYTECODE=1",
+    ]
+    if network == "on":
+        # shares host network; firewall (tds-jail-firewall) blocks uid 99999 from metadata + VPC ranges
+        nsjail += ["--disable_clone_newnet", "--bindmount_ro", "/etc/resolv.conf:/etc/resolv.conf"]
+    nsjail += ["--"] + cmd
+
+    scope = ["systemd-run", "--scope", "--quiet", "--collect",
+             "-p", f"MemoryMax={mem}M", "-p", "MemorySwapMax=0", "-p", "TasksMax=128",
+             "-p", "CPUQuota=150%"]
+    try:
+        p = subprocess.run(scope + nsjail, capture_output=True, timeout=t + 15)
+        out, err, code = p.stdout, p.stderr, p.returncode
+        timed_out = False
+    except subprocess.TimeoutExpired as e:
+        out, err, code, timed_out = e.stdout or b"", e.stderr or b"", -1, True
+
+    # collect small text outputs the command left in /work (useful for "write a file" tasks)
+    produced = {}
+    try:
+        for name in sorted(os.listdir(work))[:20]:
+            p = os.path.join(work, name)
+            if os.path.isfile(p) and not os.path.islink(p) and name not in files and os.path.getsize(p) <= 4000:
+                with open(p, "rb") as f:
+                    produced[name] = f.read().decode("utf-8", "replace")
+    except Exception:
+        pass
+    shutil.rmtree(work, ignore_errors=True)
+
+    def cut(b):
+        s = b.decode("utf-8", "replace")
+        return s if len(s) <= MAX_OUT else s[:MAX_OUT] + f"\n...[truncated {len(s) - MAX_OUT} chars]"
+
+    print(json.dumps({"ok": True, "exit_code": code, "timed_out": timed_out,
+                      "stdout": cut(out), "stderr": cut(err), "new_files": produced,
+                      "limits": {"image": image, "network": network, "time_s": t, "mem_mb": mem}}))
+
+
+if __name__ == "__main__":
+    main()
