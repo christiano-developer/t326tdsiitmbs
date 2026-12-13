@@ -2,6 +2,10 @@
 
 Coursework and assignments for **Tools in Data Science (TDS)**, Sep 2026 term, IITM BS.
 
+**Read it as a site:** https://christiano-developer.github.io/t326tdsiitmbs/ (every solved question's how-to, prompts
+and approaches, rendered and searchable; rebuilt on every push to `main`).
+
+- Docs site: https://christiano-developer.github.io/t326tdsiitmbs/
 - Course: https://tds.s-anand.net/
 - Exams: `https://exam.sanand.workers.dev/tds-2026-09-<ga0..ga8|p1|p2>`
 
