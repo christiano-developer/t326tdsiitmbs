@@ -5,7 +5,7 @@
 | Section   | weeks/ga6 |
 | Marks     | 1 |
 | Status    | in-progress |
-| Deploy?   | no (runs on your own machine) |
+| Deploy?   | no (watcher runs on the Project 2 AWS EC2 box; was a Mac launchd job until 13 Dec) |
 | Started   | 2026-12-12 |
 | Closed    | |
 
@@ -41,9 +41,14 @@ dummy report to GitHub from it (publish test).
 The agent can be swapped with `AGENT_CMD`; only the default (Claude Code + Claude in Chrome) has been run. It has not yet seen
 the real chart, so nothing here is verified against the grader.
 
+On 2026-12-13 the watcher moved to the Project 2 AWS EC2 box, because the Mac dropped off the network twice that day
+(status poll errors at 07:02 and 17:55) and a short window could fall in such a gap. On the box it drives headless
+Chromium through the Playwright MCP, publishes with a repo-only deploy key and alerts through the P2 Telegram agent.
+Box tests: status check OK, publish test OK, mock chart 12/12 exact. See [src/aws/README.md](src/aws/README.md).
+
 ## Files
 
 - [prompts.md](prompts.md) — every prompt tried, in order
 - [approaches.md](approaches.md) — approaches considered, chosen one and why
 - [final.md](final.md) — single prompt + steps that reproduce the setup
-- `src/` — watcher code · `data/` — inputs/outputs
+- `src/` — watcher code (Mac) · `src/aws/` — the Linux/AWS setup · `data/` — inputs/outputs

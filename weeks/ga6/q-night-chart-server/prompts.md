@@ -85,3 +85,35 @@ nah that will eat my up ram and clog the system how can we adress this
 
 - **Result:** question script watched without AI (an agent can't spot a moved status endpoint, since it only starts
   once the status says open); tabs closed after each attempt. Mock and publish tests passed from the job.
+
+---
+
+## P7
+
+- **Tool / model:** Claude (desktop app), Opus 5.5, with the AWS MCP connector and the desktop bridge
+- **Goal:** move the watcher to the always-on Project 2 AWS box without disturbing the Telegram bot
+
+```text
+now back to the Ga6 q2 where we setup the watcher
+can i take this to the aws instace too ?
+i wont be able to sign in there would i ?
+yes please , also it wont casue issues to the tele bot setup right ?
+```
+
+- **Result:** worked. Same `watcher.py` with a Linux path: headless Chromium through the Playwright MCP, a repo-only
+  deploy key, alerts through the P2 bot, own user and systemd service. Box tests: status OK, publish OK, mock 12/12.
+- **Next:** uninstall the Mac job so only one copy submits.
+
+---
+
+## P8
+
+- **Tool / model:** Claude (desktop app), Opus 5.5
+- **Goal:** document the AWS setup and the tools used
+
+```text
+can you add to the ga6 watcher about the aws setup and also talk about the connectors/plugins etc
+```
+
+- **Result:** this update: README, approaches (option E, connectors table), final.md (Linux how-to) and `src/aws/`.
+

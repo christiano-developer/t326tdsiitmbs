@@ -26,4 +26,6 @@ opens from that signed link.
 4. Test as `ga6`: `python3 watcher.py --check`, `--publish-test`, `--test` (mock chart: 12/12 exact on 13 Dec 2026).
 5. `sudo systemctl enable --now tds-ga6-watcher`, then uninstall the Mac job so only one copy submits.
 
+Connectors and plugins used, and why the move: [../../approaches.md](../../approaches.md#moving-to-aws-option-e-13-dec).
+
 Log: `/opt/ga6/watcher.log`. Runs: `/home/ga6/tds-ga6-runs/`. Stop: `sudo systemctl disable --now tds-ga6-watcher`.
