@@ -197,6 +197,15 @@ Behaviour worth knowing:
 - Things it can't do (group games, webcam, sign-ins) → `🤖 Needs you …` in Saved Messages.
 - If every LLM fails → `Needs you: All LLM providers failed` (add a Gemini key to avoid this).
 
+## Other jobs on the same box: alerts through the agent
+
+`agent.py` also forwards new lines that other local jobs append to `/var/lib/tds-notify/*.log` to your Telegram
+Saved Messages (never to the course bot), as `📈 <file>: <line>`. Offsets are kept in
+`/opt/agent/logs/notify-offsets.json`, so nothing repeats after a restart. The folder is owned by the other job's user
+with group `agent` (mode 2750), so the agent can read it but the job cannot read the agent's secrets.
+
+The GA6 chart watcher uses this: see `weeks/ga6/q-night-chart-server/src/aws/` on the `ga6` branch.
+
 ## Cost
 
 Running 24/7 in Mumbai (on-demand, Dec 2026 prices; check *Billing → Bills* for your real figure):

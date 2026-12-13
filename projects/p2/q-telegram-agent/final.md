@@ -423,9 +423,11 @@ if __name__ == "__main__":
 - Sends /games every GAMES_POLL_MIN minutes; only re-thinks when the list changed.
 - Alerts + remote control in your Telegram "Saved Messages":
     !status  !pause  !resume  !games  !skip <id>  !send <text to course bot>
+- Forwards lines other local jobs append to NOTIFY_DIR/*.log (e.g. the GA6 chart watcher) to Saved Messages only.
 """
 import asyncio, collections, hashlib, json, os, time, traceback
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 from telethon import TelegramClient, events
 
@@ -442,6 +444,8 @@ MAX_STEPS = int(os.environ.get("MAX_STEPS", "8"))
 MIN_CONF = float(os.environ.get("AUTO_REPLY_MIN_CONF", "0.5"))
 HOLD_SECONDS = int(os.environ.get("LOW_CONF_HOLD_SECONDS", "120"))
 MAX_SENDS_PER_HOUR = int(os.environ.get("MAX_SENDS_PER_HOUR", "40"))
+NOTIFY_DIR = Path(os.environ.get("NOTIFY_DIR", "/var/lib/tds-notify"))
+NOTIFY_STATE = Path(os.environ.get("NOTIFY_STATE", "/opt/agent/logs/notify-offsets.json"))
 
 client = TelegramClient(SESSION, API_ID, API_HASH)
 state = {"paused": False, "skip": set(), "games_hash": None, "games_sent_at": 0.0,
@@ -610,6 +614,38 @@ async def games_poller():
         await asyncio.sleep(GAMES_POLL_MIN * 60)
 
 
+async def notify_forwarder():
+    """Send new lines from NOTIFY_DIR/*.log to Saved Messages ("me"), never to the course bot."""
+    try:
+        offsets = json.loads(NOTIFY_STATE.read_text())
+    except Exception:
+        offsets = {}
+    while True:
+        try:
+            for p in sorted(NOTIFY_DIR.glob("*.log")):
+                size = p.stat().st_size
+                off = offsets.get(p.name, 0)
+                if size < off:          # file was truncated or replaced
+                    off = 0
+                if size == off:
+                    continue
+                with open(p, "rb") as f:
+                    f.seek(off)
+                    data = f.read(min(size - off, 64_000))
+                end = data.rfind(b"\n") + 1     # only whole lines
+                if not end:
+                    continue
+                for line in data[:end].decode(errors="replace").splitlines()[-10:]:
+                    if line.strip():
+                        await client.send_message("me", f"📈 {p.stem}: {line.strip()}"[:4000])
+                        log({"event": "notify_forwarded", "source": p.stem, "text": line.strip()[:300]})
+                offsets[p.name] = off + end
+                NOTIFY_STATE.write_text(json.dumps(offsets))
+        except Exception as e:
+            log({"event": "notify_forward_error", "error": str(e)})
+        await asyncio.sleep(10)
+
+
 async def main():
     await client.connect()
     if not await client.is_user_authorized():   # session is created once by login.py
@@ -619,6 +655,8 @@ async def main():
     await alert(f"Agent started at {now_ist()}. Watching @{COURSE_BOT}. Send !status here anytime.")
     if GAMES_POLL_MIN > 0:
         asyncio.create_task(games_poller())
+    if NOTIFY_DIR.is_dir():
+        asyncio.create_task(notify_forwarder())
     await client.run_until_disconnected()
 
 
