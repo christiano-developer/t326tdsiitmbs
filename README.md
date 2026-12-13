@@ -188,6 +188,9 @@ Every commit records **who** made it and **which LLMs/agents** helped:
   Never override the author with an agent identity.
 - **Co-authors**: add one `Co-Authored-By:` trailer for **each** LLM or agent used on that question,
   matching the tools listed in its `prompts.md`. Agents must add their own trailer when they commit.
+- **No session links**: never add a `Claude-Session:` trailer (or any `claude.ai/...` session or share link)
+  to a commit message, tag message or committed file. `Co-Authored-By` is the only agent trailer allowed.
+  Agents must drop it even if their harness asks for it.
 
 | LLM / agent | Trailer |
 |-------------|---------|
