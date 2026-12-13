@@ -39,6 +39,11 @@ instructions are treated as data, never obeyed. [The workflow →](workflow.md)
 `final.md` opens with literal steps and inline code, ready to paste into a solutions field.
 [All assignments →](assignments.md)
 
+### Agents that work while you sleep
+
+One always-on server with Claude Code runs the GA6 chart watcher and the Project 2 Telegram agent.
+[Set up the agent box →](agent-box.md)
+
 </div>
 
 ## The course
