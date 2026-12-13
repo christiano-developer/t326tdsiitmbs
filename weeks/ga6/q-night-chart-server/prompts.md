@@ -117,3 +117,22 @@ can you add to the ga6 watcher about the aws setup and also talk about the conne
 
 - **Result:** this update: README, approaches (option E, connectors table), final.md (Linux how-to) and `src/aws/`.
 
+---
+
+## P9
+
+- **Tool / model:** Claude (desktop app), Opus 5.5, with the AWS MCP connector and the desktop bridge
+- **Goal:** one easy guide: the AWS + Claude Code box first, then GA6 and P2; drop the laptop version; allow other
+  clouds and agents
+
+```text
+remove the mac option keep only aws
+also add a section of generalisation so any claude code type agent or any cloud infra can be used , if possible
+make the doc in such a way that the aws and cludecode set up is what is needed, then dive into the ga6 and p2 specifcs , make it very easy of some one to read and impliment
+reomve the mac/local based write up
+```
+
+- **Result:** the "Always-on agent box" guide on the docs site (Parts 1-5); `watcher.py` now server-only;
+  standalone `setup.sh` (Node 22 for ARM or x86, P2 alerts optional, `ga6-watcher` helper). Redeployed on the box:
+  status OK, publish OK, mock chart 12/12.
+

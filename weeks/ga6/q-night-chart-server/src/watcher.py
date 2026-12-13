@@ -4,7 +4,7 @@
   python watcher.py --check          one status request, then exit
   python watcher.py --test           run the agent on a local mock chart (publishes nothing)
   python watcher.py --publish-test   push a dummy report to the GitHub repo (submits nothing)
-  python watcher.py                  watch forever (what launchd / systemd runs)
+  python watcher.py                  watch forever (what systemd runs)
 
 While it runs, create test.now or publish-test.now next to this file to run those tests from the job.
 
@@ -18,8 +18,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RUNS = Path(os.environ.get("GA6_RUNS", str(Path.home() / "tds-ga6-runs")))
-TOOLS = ("tabs_context_mcp", "tabs_create_mcp", "tabs_close_mcp", "navigate", "computer",
-         "read_page", "get_page_text", "find", "javascript_tool")
 BASE = "https://exam.sanand.workers.dev"
 QID = "q-night-chart-server"
 SCRIPT = f"{BASE}/exam-tds-2026-09-ga6.js"   # public page script that defines the question
@@ -40,16 +38,14 @@ def log(msg):
 
 
 def notify(msg):
+    """Log it; if NOTIFY_FILE is set, also queue it (the P2 Telegram agent forwards it to Saved Messages)."""
     log(msg)
-    if os.environ.get("NOTIFY_FILE"):  # Linux box: the Telegram agent forwards these lines to Saved Messages
+    if os.environ.get("NOTIFY_FILE"):
         try:
             with open(os.environ["NOTIFY_FILE"], "a") as f:
                 f.write(" ".join(str(msg).split()) + "\n")
         except OSError as e:
             log(f"could not queue the notification: {e}")
-    if sys.platform == "darwin":
-        script = f'display notification {json.dumps(msg)} with title "TDS GA6" sound name "Glass"'
-        subprocess.run(["osascript", "-e", script], check=False)
 
 
 def config():
@@ -138,26 +134,27 @@ def to_epoch(deadline):
             x = float(deadline)
             return x / 1000 if x > 1e11 else x
         d = datetime.fromisoformat(str(deadline).strip().replace("Z", "+00:00"))
-        return d.timestamp()  # naive times are taken as local time (TZ=Asia/Kolkata on the server)
+        return d.timestamp()  # naive times are taken as local time (the service sets TZ=Asia/Kolkata)
     except ValueError:
         return None
 
 
 def agent_command(prompt, cfg):
-    """AGENT_CMD (any one-shot agent CLI with a browser tool) if set, else Claude Code driving your Chrome."""
+    """AGENT_CMD if set (any one-shot agent CLI that has the Playwright MCP), else Claude Code.
+
+    Claude Code gets only file tools and the Playwright MCP (headless Chromium, from MCP_CONFIG);
+    shell, web fetch and web search are off.
+    """
     custom = os.environ.get("AGENT_CMD") or cfg.get("AGENT_CMD")
     if custom:
         parts = shlex.split(custom)
         if "{prompt}" not in parts:
             raise ValueError("AGENT_CMD must contain {prompt} as its own word")
         return [prompt if p == "{prompt}" else p for p in parts]
-    if sys.platform != "darwin":  # Linux server: headless Chromium through the Playwright MCP (MCP_CONFIG)
-        mcp = os.environ.get("MCP_CONFIG") or cfg.get("MCP_CONFIG") or str(HERE / "mcp.json")
-        return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--strict-mcp-config",
-                "--mcp-config", mcp, "--allowedTools", "Read,Write,Edit,mcp__playwright",
-                "--disallowedTools", "Bash,WebFetch,WebSearch,Task,NotebookEdit"]
-    allowed = ",".join(["Read", "Write", "Edit"] + [f"mcp__claude-in-chrome__{t}" for t in TOOLS])
-    return ["claude", "--chrome", "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", allowed]
+    mcp = os.environ.get("MCP_CONFIG") or cfg.get("MCP_CONFIG") or str(HERE / "mcp.json")
+    return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--strict-mcp-config",
+            "--mcp-config", mcp, "--allowedTools", "Read,Write,Edit,mcp__playwright",
+            "--disallowedTools", "Bash,WebFetch,WebSearch,Task,NotebookEdit"]
 
 
 def start_agent(work, chart_url, budget, feedback=""):
@@ -166,17 +163,13 @@ def start_agent(work, chart_url, budget, feedback=""):
     (work / "chart_url.txt").write_text(chart_url)
     for f in FILES:
         (work / f).unlink(missing_ok=True)
-    pfile = HERE / ("prompt.md" if sys.platform == "darwin" or not (HERE / "prompt-linux.md").exists() else "prompt-linux.md")
-    prompt = pfile.read_text().replace("{SECONDS}", str(int(budget)))
+    prompt = (HERE / "prompt.md").read_text().replace("{SECONDS}", str(int(budget)))
     if QUESTION["text"]:
         prompt += ("\n\nCurrent text of this question on the exam page, read just now. Where it differs from the "
                    "instructions above, it wins; if the required output changed, follow it and explain the change in "
                    "changes.txt:\n" + QUESTION["text"])
     if feedback:
         prompt += "\n\nPrevious attempt: " + feedback + " Find what was wrong and extract again with a different method."
-    if sys.platform == "darwin":
-        subprocess.run(["open", "-g", "-a", "Google Chrome"], check=False)
-        time.sleep(3)
     cmd = agent_command(prompt, config())
     cmd[0] = shutil.which(cmd[0]) or cmd[0]
     out = open(work / "agent.log", "a")
@@ -202,25 +195,6 @@ def stop_agent(proc):
 
 
 MOCK_PAGE = "ga6-mock-chart.html"
-
-
-def close_agent_tabs():
-    """Close Chrome tabs left on the chart or the mock page (and so the agent's empty groups/windows). macOS only."""
-    if sys.platform != "darwin":
-        return
-    marks = [PATHS["chart"] + "?", "/" + MOCK_PAGE]
-    cond = " or ".join(f"URL contains {json.dumps(m)}" for m in marks)
-    script = f"""
-if application "Google Chrome" is running then
-  tell application "Google Chrome"
-    repeat with w in (every window)
-      close (every tab of w whose {cond})
-    end repeat
-  end tell
-end if"""
-    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
-    if r.returncode:
-        log(f"could not close the agent's tabs: {r.stderr.strip()[:200]}")
 
 
 def run_agent(work, chart_url, budget, feedback=""):
@@ -274,11 +248,9 @@ def publish(work, cfg, report=None):
     """Commit report.json, README.md and extract.txt to the public repo; return the commit permalink."""
     repo, name = RUNS / "publish", cfg["GH_REPO"]
     if not repo.exists():
-        if shutil.which("gh"):
-            subprocess.run(["gh", "repo", "clone", name, str(repo)], check=True, capture_output=True, timeout=90)
-        else:  # Linux box: SSH deploy key with write access to this one repo
-            subprocess.run(["git", "clone", "--quiet", f"git@github.com:{name}.git", str(repo)], check=True,
-                           capture_output=True, timeout=90)
+        # SSH deploy key (~/.ssh/id_ed25519) with write access to this one repo
+        subprocess.run(["git", "clone", "--quiet", f"git@github.com:{name}.git", str(repo)], check=True,
+                       capture_output=True, timeout=90)
     else:
         git(repo, "pull", "--quiet", "--rebase")
     dest = repo / work.name
@@ -366,7 +338,6 @@ def handle_window(cfg, status):
                     notify(f"Submit failed: {scrub(str(e), cfg)[:200]}")
                 if perfect(res):
                     stop_agent(proc)
-                    close_agent_tabs()
                     return True
             if finished:
                 break
@@ -381,7 +352,6 @@ def handle_window(cfg, status):
             if (l is not None and l < MARGIN) or (l is None and time.time() - started > budget):
                 log("time is up; stopping the agent and submitting what it has")
                 stop_agent(proc)  # the next pass of the loop submits any final report
-        close_agent_tabs()
         if closed:
             break
         if (work / "changes.txt").exists():
@@ -422,7 +392,6 @@ def self_test():
     log("running the agent on the mock chart (a few minutes)...")
     run_agent(work, f"http://127.0.0.1:{server.server_port}/{MOCK_PAGE}", 600)
     server.shutdown()
-    close_agent_tabs()
     got = (try_report(work) or {}).get("values")
     if not got:
         log(f"TEST FAILED: no valid report.json. See {work / 'agent.log'}")

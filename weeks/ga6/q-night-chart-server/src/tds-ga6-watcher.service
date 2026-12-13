@@ -5,8 +5,8 @@ Wants=network-online.target
 [Service]
 User=ga6
 WorkingDirectory=/opt/ga6
-Environment=HOME=/home/ga6 TZ=Asia/Kolkata PYTHONUNBUFFERED=1 GA6_RUNS=/home/ga6/tds-ga6-runs
-Environment=NOTIFY_FILE=/var/lib/tds-notify/ga6.log MCP_CONFIG=/opt/ga6/mcp.json
+Environment=HOME=/home/ga6 TZ=Asia/Kolkata PYTHONUNBUFFERED=1 GA6_RUNS=/home/ga6/tds-ga6-runs MCP_CONFIG=/opt/ga6/mcp.json
+Environment=NOTIFY_FILE=/var/lib/tds-notify/ga6.log
 Environment=PATH=/opt/node22/bin:/home/ga6/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 /opt/ga6/watcher.py
 StandardOutput=append:/opt/ga6/watcher.log

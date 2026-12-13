@@ -1,27 +1,23 @@
-# GA6 chart watcher
+# GA6 chart watcher (server)
 
-> Now running on the Project 2 AWS EC2 box (headless Chromium, systemd): see [aws/README.md](aws/README.md).
-> The Mac setup below still works.
-
-A small script polls every 30 s. When the chart opens it runs an AI agent CLI that reads the chart in your own
-Chrome; the script then pushes the result to a public GitHub repo and submits the commit link.
-
-## Agent
-
-By default: Claude Code with Claude in Chrome. Run `claude --chrome` once, pick your browser with `/chrome`, approve
-the sites when asked, then `bash install.sh`.
-
-Any other agent CLI works if it can run unattended, control your browser (its own browser MCP or extension) and write
-files in its working directory. Set it up in that tool first, then give its command with `{prompt}` as a separate word:
+Runs unattended on an always-on Ubuntu server: polls the GA6 chart status every 30 s, and when the chart opens starts
+Claude Code with a headless browser (Playwright MCP) to read it, then publishes and submits.
 
 ```bash
-AGENT_CMD='codex exec --skip-git-repo-check --sandbox workspace-write {prompt}' bash install.sh
-AGENT_CMD='gemini -p {prompt} --approval-mode auto_edit' bash install.sh
+sudo bash setup.sh            # once (safe to rerun); prints the next steps
+sudo ga6-watcher --test       # mock chart: expect TEST PASSED: 12/12 exact
+sudo systemctl enable --now tds-ga6-watcher
 ```
 
-The browser tool must be allowed to run without asking (in Codex: `default_tools_approval_mode = "approve"` for that
-MCP server; in Gemini: `"trust": true`). These two lines are examples from the tools' documentation and have not been
-run. `install.sh` starts the watcher only if the mock test passes.
+Step-by-step (AWS box, GitHub deploy key, Claude login, secrets, other clouds/agents):
+[Always-on agent box guide](https://christiano-developer.github.io/t326tdsiitmbs/agent-box/), Parts 1-2 and 4.
 
-- Log: `watcher.log`. Agent runs: `~/tds-ga6-runs/`.
-- Keep the Mac plugged in with the lid open and Chrome running. Stop: `bash uninstall.sh`.
+| File | Purpose |
+|---|---|
+| `watcher.py` | the watcher (stdlib Python): polling, deadline, validation, scrubbing, publish, submit, retries, alerts |
+| `prompt.md` | the agent's instructions |
+| `mcp.json` | Playwright MCP config: headless Chromium, fresh profile per run |
+| `setup.sh` | installs everything on Ubuntu 22.04/24.04 (ARM or x86) |
+| `tds-ga6-watcher.service` | systemd unit (own user `ga6`, memory cap) |
+| `mock_chart.html` | canvas chart with hover-only values, used by `--test` |
+| `env.example` | names of the secrets in `/opt/ga6/.env` |
