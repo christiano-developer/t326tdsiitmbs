@@ -22,3 +22,4 @@ node_modules/
 # Docs site (generated)
 site/
 docs/assignments.md
+docs/sections/
