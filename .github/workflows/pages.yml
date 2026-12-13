@@ -1,4 +1,5 @@
-# Build the MkDocs docs site and publish it to GitHub Pages on every push to main.
+# Build the MkDocs docs site and publish it to GitHub Pages on every push to main, and every 3 hours so
+# unmerged section branches (shown under "In progress") stay current.
 # Settings → Pages → Source must be "GitHub Actions".
 # The footer email comes from the repository variable EXAM_EMAIL (never committed).
 name: Docs site
@@ -6,6 +7,8 @@ name: Docs site
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 */3 * * *"   # picks up pushes to section branches (ga6, project-p2, ...)
   workflow_dispatch:
 
 permissions:
@@ -22,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all branches, for the "In progress" sections
       - uses: astral-sh/setup-uv@v6
       - name: Generate assignments page
         run: python3 scripts/docs-assignments.py
