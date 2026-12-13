@@ -7,7 +7,8 @@
 | Window | enter 1:00 PM – just before 1:15 PM IST (changed from 1:45 PM on the morning of the exam); 45 min from entry |
 | Worth | maze up to 250 marks; four webcam/mic games 15 marks each (closed 1:45 PM); ROE = 20 % of course marks |
 | Rules | AI agents, code and automation explicitly allowed; sharing solvers allowed; some tasks need a person (Google step-up, group games) |
-| Result | **106.17 marks**, provisional rank 30 of 806 (top 10 %; P50 19.83, P90 76.15, max 168.45) |
+| Result | **127.73 / 310** saved on the exam page (maze 106.17 / 250 + four games 21.56 / 60) |
+| Maze rank | 42 of 806 on the final leaderboard (top ~5 %; top score 184.2). At time-up it showed ~30 of 806 (P50 19.83, P90 76.15, max 168.45) |
 | Kinds with marks | 7 (median student: 2) · 175 rooms · 98.4 % of the map seen · 0 gifts |
 | Status | done. Marks are kept on the maze server; the exam page Save only displays them |
 

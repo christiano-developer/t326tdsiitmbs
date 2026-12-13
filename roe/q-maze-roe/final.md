@@ -1,7 +1,7 @@
 # Final: q-maze-roe
 
 > Goal: a teammate can repeat this run, and do better, from this file alone.
-> Result: **106.17 marks**, rank ~30 of 806 (top 10 %), 7 kinds of task, 98 % of the map.
+> Result: **127.73 / 310** saved (maze 106.17 + games 21.56). Maze rank 42 of 806 (top ~5 %), 7 kinds of task, 98 % of the map.
 > Scripts: [src/](src/) (also inline at the bottom).
 
 ## How to play the maze with an agent (for a teammate)
