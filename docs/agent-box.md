@@ -10,6 +10,7 @@ with Claude Code** and runs two unattended agents on it:
 | [3. P2 Telegram agent](#part-3-project-2-telegram-agent) | answers `@tdsiitmbot` for you, runs code in a sandbox | ~30 min |
 | [4. Other clouds, other agents](#part-4-other-clouds-and-other-agents) | the same on Google Cloud, Azure, a home server…; Gemini CLI, Codex… | reference |
 | [5. Run, cost, clean up](#part-5-run-cost-clean-up) | daily commands, ~$13.5/month, teardown | reference |
+| [6. Security](#part-6-security-what-each-agent-can-see-and-do) | what each agent reads and can send, the real risks, quick checks | **read before running** |
 
 Do Part 1, then Part 2 and/or Part 3 in any order. Doing both? Set up P2 first (or rerun the GA6 `setup.sh`
 afterwards) so GA6's alerts reach your Telegram.
@@ -22,6 +23,10 @@ for P2, the Telegram account you use for the course.
 - **Secrets never leave the box.** You type passwords, tokens and logins into the box yourself. Don't paste them into
   any chat, and never commit them; the repo has `.env.example` files with names only.
 - **Each agent runs as its own Linux user** with its own Claude login, so one can't read the other's secrets.
+- **Using an AI agent to follow this guide?** It can run every shell command, but some steps only you can do: the
+  AWS console clicks (1.1–1.3), the GitHub deploy key (2.2), the Claude logins (2.3, 3.3), typing your secrets (2.4)
+  and the Telegram login code and 2FA (3.2). Never paste those into the agent's chat.
+- **Read [Part 6. Security](#part-6-security-what-each-agent-can-see-and-do)** before running either agent on your own accounts.
 - **The AI does the thinking, plain code does the rest.** Polling, timing, publishing and submitting are scripts;
   Claude Code is only called when there's something to read or decide.
 
@@ -301,3 +306,61 @@ usage comes from your subscription.
 
 **Clean up when done:** disable the services → delete the GitHub deploy key → Telegram *Settings → Devices*, end the
 agent's session → **EC2 → Terminate** the instance → delete the security group, the budget and the IAM role.
+
+---
+
+## Part 6. Security: what each agent can see and do
+
+Read this before you run either agent on your own accounts.
+
+### 6.1 P2 Telegram agent
+
+**What it reads** (and nothing else):
+
+| Message | Picked up? |
+|---|---|
+| From `@tdsiitmbot`, in your private chat with it | **Yes**: it decides, maybe runs code, replies |
+| From `@tdsiitmbot`, posted in a group you're in (e.g. your P2 group) | **Yes** |
+| Your own messages in **Saved Messages** that start with `!` (`!status`, `!pause`, `!send …`) | **Yes**: these are your controls |
+| A peer's DM to you, other people in a group, channels, any other chat | **No**: ignored, never answered |
+
+The sender is checked by Telegram **account ID**, so renaming an account to "tdsiitmbot" doesn't fool it.
+
+**Where it can send:** answers go **only to `@tdsiitmbot`** (hard-coded; the AI decides *what* to say, never *who*
+to); alerts and GA6 lines go only to your Saved Messages. There is a cap on replies per hour.
+
+**Code it runs** goes through nsjail: its own read-only system, no network unless the task needs it, no access to
+the AWS metadata endpoint or your files, and memory and time limits.
+
+**Optional, stricter:** to answer only in the private chat with the bot (ignoring its group posts, which can quote
+other students), add `if not event.is_private: return` as the first line of `on_bot_message` in
+`/opt/agent/agent.py`, then `sudo systemctl restart tds-agent`.
+
+### 6.2 GA6 watcher
+
+- Runs as its own user `ga6`; it **can't read** the P2 agent's files or Telegram login.
+- Claude Code gets only `Read`, `Write`, `Edit` and the headless browser (Playwright MCP). `Bash`, `WebFetch` and
+  `WebSearch` are switched off.
+- Its GitHub deploy key can push to **one** repo (your report repo) and nothing else.
+- Your chart link and token live in `/opt/ga6/.env`, readable by root only.
+
+### 6.3 The real risks, and what to do
+
+| Risk | Why it matters | Do this |
+|---|---|---|
+| **The Telegram login file on the box** | It *is* a login to your Telegram account | Keep the box closed (no inbound rules, no SSH keys handed out). After the course: Telegram *Settings → Devices* → end the agent's session, then terminate the box |
+| **Anyone who can run commands on the box** (root, or an IAM user allowed `ssm:SendCommand`) | They can read every secret on it | MFA on your AWS root and every IAM user; give `SendCommand` only to users you need, scoped to this instance |
+| **Your AWS account** | A leaked login can run up a bill | MFA on root, keep the budget alert, don't create access keys you don't use |
+| **Tricky text sent to the agent** (prompt injection) | The AI reads whatever the course bot sends | Already contained: sandboxed code, replies only to `@tdsiitmbot`, reply cap. The stricter option in 6.1 narrows it further |
+| **Your Telegram account** | Whoever has it can use `!send` / `!pause` | Turn on Telegram 2FA (cloud password) |
+| **Claude and GitHub logins on the box** | Leftover access after the course | At clean-up, delete the deploy key and terminate the box (Part 5) |
+
+### 6.4 Quick checks
+
+```bash
+sudo journalctl -u tds-agent -n 50 --no-pager      # every message it saw: task → decision → sent
+sudo tail -n 5 /opt/ga6/watcher.log                 # GA6 is watching
+```
+
+- **EC2 → Security groups → Inbound rules:** should be empty.
+- **Telegram → Settings → Devices:** the box appears once; end any session you don't recognise.
