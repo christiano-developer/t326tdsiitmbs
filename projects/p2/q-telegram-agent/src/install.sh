@@ -15,6 +15,11 @@ sudo -u agent /opt/agent/venv/bin/pip install -q --upgrade pip telethon httpx
 
 # agent may run ONLY the sandbox runner as root
 echo 'agent ALL=(root) NOPASSWD: /usr/local/sbin/tds-jail-run' > /etc/sudoers.d/tds-agent
+# ...and the GitHub publisher, if publish-setup.sh was run (optional feature)
+if [ -f /etc/tds-publish/config.json ]; then
+  install -o root -g root -m 755 "$SRC/tds-publish" /usr/local/sbin/tds-publish
+  echo 'agent ALL=(root) NOPASSWD: /usr/local/sbin/tds-publish' >> /etc/sudoers.d/tds-agent
+fi
 chmod 440 /etc/sudoers.d/tds-agent; visudo -cf /etc/sudoers.d/tds-agent
 
 # sandbox uid 99999 may not reach instance metadata or the private network

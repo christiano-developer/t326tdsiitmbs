@@ -5,6 +5,7 @@
 - Sends /games every GAMES_POLL_MIN minutes; only re-thinks when the list changed.
 - Alerts + remote control in your Telegram "Saved Messages":
     !status  !pause  !resume  !games  !skip <id>  !send <text to course bot>
+- Can publish files to ONE GitHub repo through a root-only helper (tds-publish); never sees its key.
 - Forwards lines other local jobs append to NOTIFY_DIR/*.log (e.g. the GA6 chart watcher) to Saved Messages only.
 """
 import asyncio, collections, hashlib, json, os, time, traceback
@@ -80,6 +81,19 @@ async def run_sandbox(spec):
         return {"ok": False, "error": f"runner failed: {err.decode()[-500:]}"}
 
 
+async def run_publish(decision):
+    """Push files to the one publish repo via the root-only helper (the agent never sees the key)."""
+    spec = {k: decision.get(k) for k in ("files", "folder", "message") if decision.get(k) is not None}
+    proc = await asyncio.create_subprocess_exec(
+        "sudo", "-n", "/usr/local/sbin/tds-publish",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out, err = await asyncio.wait_for(proc.communicate(json.dumps(spec).encode()), 260)
+    try:
+        return json.loads(out.decode())
+    except Exception:
+        return {"ok": False, "error": f"publisher failed: {err.decode()[-500:]}"}
+
+
 def valid_reply(text):
     return isinstance(text, str) and 0 < len(text.strip()) and len(text) <= 4000 and text.count("\n") <= 12
 
@@ -132,6 +146,13 @@ async def handle_task(msg_id, text, context=None):
                 log({"event": "sent", "id": tid, "reply": reply, "llm": decision.get("_llm")})
                 await alert(f"Answered [{tid}] via {decision.get('_llm')} (conf {conf:.2f}):\n{reply}")
             return
+        if action == "publish":
+            result = await run_publish(decision)
+            log({"event": "publish_result", "id": tid, "result": result})
+            if result.get("ok"):
+                await alert(f"Published [{tid}] to GitHub: {result.get('folder_url')}")
+            transcript.append({"role": "result", "result": result})
+            continue
         transcript.append({"role": "result", "result": {"ok": False, "error": f"unknown action {action!r}"}})
     await alert(f"Gave up after {MAX_STEPS} steps [{tid}]:\n{text[:1500]}")
 

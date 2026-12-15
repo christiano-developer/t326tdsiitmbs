@@ -206,6 +206,52 @@ with group `agent` (mode 2750), so the agent can read it but the job cannot read
 
 The GA6 chart watcher uses this: see `weeks/ga6/q-night-chart-server/src/aws/` on the `ga6` branch.
 
+## Publishing to GitHub (optional)
+
+Some tasks may ask the agent to *deploy something and share the link*. The agent can do that without ever holding a
+GitHub credential:
+
+```mermaid
+flowchart LR
+  C["claude -p<br/>(no tools)"] -- "action: publish {files}" --> T["agent.py"]
+  T -- "sudo tds-publish (JSON)" --> P["tds-publish (root)<br/>checks · deploy key"]
+  P -- "git push (one folder)" --> R["your publish repo<br/>+ GitHub Pages"]
+  P -- "links, pages_live" --> T
+  T -- "/answer … <link>" --> B["@tdsiitmbot"]
+```
+
+**Set up** (after section 7): create an empty **public** repo with a README, e.g. `tds-p2-publish`, then
+
+```bash
+cd /root/tds/projects/p2/q-telegram-agent/src     # or wherever src/ is on the box
+sudo bash publish-setup.sh <you>/tds-p2-publish   # installs the helper, makes the key, prints it
+```
+
+On GitHub: **Settings → Deploy keys → Add deploy key**, paste the printed key, tick **Allow write access**; then
+**Settings → Pages → Deploy from a branch → main, / (root)**. Test and restart:
+
+```bash
+echo '{"files":{"index.html":"<h1>publish OK</h1>"},"folder":"selftest"}' | sudo -u agent sudo -n /usr/local/sbin/tds-publish
+# → "ok": true … "pages_live": true   (GitHub Pages takes ~30-60 s; the helper waits for it)
+sudo systemctl restart tds-agent
+```
+
+**What it can and can't do:**
+
+| | |
+|---|---|
+| Push to | **one** repo (set in `/etc/tds-publish/config.json`), into **one folder per task** (`p2-<time>-xxxx/` or a lowercase name the task asks for). Never the repo root |
+| The key | `/etc/tds-publish/id_ed25519`, root-only. The `agent` user can run the helper but cannot read the key |
+| Files | text only, ≤ 20 files, ≤ 256 KB each, ≤ 1 MB total; safe names only (no `..`, `.git`, `.github`, `.env`, key files) |
+| Secret scan | refuses files containing private keys or common token formats, **or any value from the agent's or GA6's secrets files** |
+| Rate | ≤ 10 publishes per hour |
+| Reply | waits until the Pages link really serves the new file, then the AI replies with the link the task asks for |
+| You see | `🤖 Published [m…] to GitHub: <link>` in Saved Messages, and every commit in the repo (author `tds-p2-agent`) |
+
+It can't create repos, use your GitHub account, or push anywhere else; tasks that need that arrive as
+`🤖 Needs you …`. To switch it off: remove the `tds-publish` line from `/etc/sudoers.d/tds-agent` (or delete the
+deploy key on GitHub).
+
 ## Cost
 
 Running 24/7 in Mumbai (on-demand, Dec 2026 prices; check *Billing → Bills* for your real figure):

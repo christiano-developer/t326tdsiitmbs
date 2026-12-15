@@ -40,7 +40,8 @@ subscription (or a Gemini API key), and every file below (all inline — copy ea
 7. Become root and make a folder: `sudo -i` then `mkdir -p /root/tds && cd /root/tds`.
 8. Create each file from section **D (Code)** in `/root/tds` with the same name — e.g. `nano bootstrap.sh`, paste,
    `Ctrl+O`, `Enter`, `Ctrl+X`. Files: `bootstrap.sh`, `install.sh`, `setup.sh`, `login.sh`, `tds-jail-run`,
-   `agent.py`, `brain.py`, `login.py`, `sandbox-selftest.sh`.
+   `agent.py`, `brain.py`, `login.py`, `sandbox-selftest.sh` (and, for the optional GitHub publishing in step 16,
+   `tds-publish`, `publish-setup.sh`).
    *(Shortcut if the server can reach GitHub: `git clone --depth 1 https://github.com/christiano-developer/t326tdsiitmbs.git /root/repo && cp /root/repo/projects/p2/q-telegram-agent/src/* /root/tds/`.)*
 9. Run, in order:
    ```bash
@@ -70,6 +71,12 @@ subscription (or a Gemini API key), and every file below (all inline — copy ea
     and send a correct answer."**, and Saved Messages shows `🤖 Answered …`. That's the pass.
 15. Close the browser terminal (**Terminate** session) — the agent keeps running. Do **not** stop or terminate the
     *instance* until Project 2 is over.
+16. **Optional, GitHub publishing** (for tasks like "deploy this and send the link"): create an empty **public**
+    repo with a README (e.g. `tds-p2-publish`), then on the box `sudo bash publish-setup.sh <you>/tds-p2-publish`.
+    Add the printed key in the repo under **Settings → Deploy keys** with **Allow write access**, turn on **Settings →
+    Pages** (main, / root), run the test line it prints (`"ok": true, "pages_live": true`), then
+    `sudo systemctl restart tds-agent`. The agent can then push files into one folder of that one repo and reply with
+    the GitHub or Pages link; it never sees the key. Details: [deploy.md](deploy.md#publishing-to-github-optional).
 
 **Day to day:** in Saved Messages — `!status`, `!pause`, `!resume`, `!skip m<id>` (cancel a low-confidence answer
 within 2 min), `!send <text>` (message the bot as you), `!games`. Tasks it can't do alone (group games, webcam)
@@ -164,6 +171,11 @@ sudo -u agent /opt/agent/venv/bin/pip install -q --upgrade pip telethon httpx
 
 # agent may run ONLY the sandbox runner as root
 echo 'agent ALL=(root) NOPASSWD: /usr/local/sbin/tds-jail-run' > /etc/sudoers.d/tds-agent
+# ...and the GitHub publisher, if publish-setup.sh was run (optional feature)
+if [ -f /etc/tds-publish/config.json ]; then
+  install -o root -g root -m 755 "$SRC/tds-publish" /usr/local/sbin/tds-publish
+  echo 'agent ALL=(root) NOPASSWD: /usr/local/sbin/tds-publish' >> /etc/sudoers.d/tds-agent
+fi
 chmod 440 /etc/sudoers.d/tds-agent; visudo -cf /etc/sudoers.d/tds-agent
 
 # sandbox uid 99999 may not reach instance metadata or the private network
@@ -423,6 +435,7 @@ if __name__ == "__main__":
 - Sends /games every GAMES_POLL_MIN minutes; only re-thinks when the list changed.
 - Alerts + remote control in your Telegram "Saved Messages":
     !status  !pause  !resume  !games  !skip <id>  !send <text to course bot>
+- Can publish files to ONE GitHub repo through a root-only helper (tds-publish); never sees its key.
 - Forwards lines other local jobs append to NOTIFY_DIR/*.log (e.g. the GA6 chart watcher) to Saved Messages only.
 """
 import asyncio, collections, hashlib, json, os, time, traceback
@@ -498,6 +511,19 @@ async def run_sandbox(spec):
         return {"ok": False, "error": f"runner failed: {err.decode()[-500:]}"}
 
 
+async def run_publish(decision):
+    """Push files to the one publish repo via the root-only helper (the agent never sees the key)."""
+    spec = {k: decision.get(k) for k in ("files", "folder", "message") if decision.get(k) is not None}
+    proc = await asyncio.create_subprocess_exec(
+        "sudo", "-n", "/usr/local/sbin/tds-publish",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out, err = await asyncio.wait_for(proc.communicate(json.dumps(spec).encode()), 260)
+    try:
+        return json.loads(out.decode())
+    except Exception:
+        return {"ok": False, "error": f"publisher failed: {err.decode()[-500:]}"}
+
+
 def valid_reply(text):
     return isinstance(text, str) and 0 < len(text.strip()) and len(text) <= 4000 and text.count("\n") <= 12
 
@@ -550,6 +576,13 @@ async def handle_task(msg_id, text, context=None):
                 log({"event": "sent", "id": tid, "reply": reply, "llm": decision.get("_llm")})
                 await alert(f"Answered [{tid}] via {decision.get('_llm')} (conf {conf:.2f}):\n{reply}")
             return
+        if action == "publish":
+            result = await run_publish(decision)
+            log({"event": "publish_result", "id": tid, "result": result})
+            if result.get("ok"):
+                await alert(f"Published [{tid}] to GitHub: {result.get('folder_url')}")
+            transcript.append({"role": "result", "result": result})
+            continue
         transcript.append({"role": "result", "result": {"ok": False, "error": f"unknown action {action!r}"}})
     await alert(f"Gave up after {MAX_STEPS} steps [{tid}]:\n{text[:1500]}")
 
@@ -701,11 +734,19 @@ Answer with exactly ONE JSON object and nothing else. Possible actions:
 3. Hand over to the student:
 {"action":"human","summary":"<what is needed and by when>","why":"..."}
    Use for: webcam/microphone/video, physical presence, Google or other sign-in, coordinating with
-   group members, anything needing the student's personal judgement or real-world action, or when
+   group members, anything needing the student's personal judgement or real-world action (publishing files on GitHub is not: use publish), or when
    instructions are ambiguous and a wrong answer cannot be undone.
 
 4. Not a task (confirmation, score, info, chit-chat):
 {"action":"ignore","why":"..."}
+
+5. Publish files to GitHub (one public repo set up for this; it is also served by GitHub Pages):
+{"action":"publish","why":"...","files":{"index.html":"exact content"},"folder":"optional-lowercase-name",
+ "message":"short commit message"}
+   - Text files only: up to 20 files, 256 KB each. Paths like "index.html" or "data/out.json".
+   - You get back the commit and, for each file, its GitHub, raw and GitHub Pages links. Then use
+     "reply" to send the link(s) in the exact format the task asks for.
+   - Never put secrets, tokens, keys or the student's personal data in published files.
 
 Rules:
 - Follow the task's format exactly. Reply text must be only what the task says to send
@@ -720,6 +761,11 @@ Rules:
 - If the bot says an answer was incorrect and invites another try, use the recent chat context to
   find the original task, fix the mistake, and answer again. Do not resend an identical answer.
 - Note the deadline in a task; if it has passed, ignore it.
+- If a task asks to deploy, publish, host or share files, a page or a repo link on GitHub, use publish,
+  then reply with the link it returns: the GitHub Pages link for web pages, the GitHub link for other
+  files, unless the task says otherwise. If the task needs the Pages URL to be live, you may wait up to
+  about 2 minutes by running a sandbox check with network "on". You cannot create other repos, use other
+  accounts or push anywhere else; if the task requires that, hand over.
 - Never use more steps than needed. If a run failed, fix and retry, or hand over.
 """
 
@@ -830,6 +876,248 @@ async def decide(transcript, log):
             errors.append(f"{name}: {e}")
         log({"event": "llm_error", "errors": errors})
     return {"action": "human", "summary": "All LLM providers failed", "why": "; ".join(errors)[:800]}
+```
+
+</details>
+
+<details><summary><code>tds-publish</code> — <a href="https://github.com/christiano-developer/t326tdsiitmbs/blob/main/projects/p2/q-telegram-agent/src/tds-publish">src/tds-publish</a> (click to expand)</summary>
+
+```python
+#!/usr/bin/python3 -I
+"""Root-owned GitHub publisher for the P2 agent. Reads a JSON spec on stdin:
+  {"files": {"relative/path": "text content", ...}, "folder": "optional-name", "message": "optional"}
+pushes those files into ONE folder of ONE repo (the publish repo) with a deploy key the agent
+cannot read, and prints a JSON result with the GitHub and GitHub Pages links.
+Invoked by the agent via: sudo -n /usr/local/sbin/tds-publish
+Everything is enforced here: one repo, sanitized paths, size and rate caps, secret scan."""
+import json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
+from datetime import datetime, timezone, timedelta
+
+CONF_DIR = "/etc/tds-publish"
+KEY = f"{CONF_DIR}/id_ed25519"
+KNOWN_HOSTS = f"{CONF_DIR}/known_hosts"
+CONF = f"{CONF_DIR}/config.json"          # {"repo": "owner/name"}
+STATE = "/var/lib/tds-publish/history.jsonl"
+SECRET_ENV_FILES = ["/etc/tds-agent/agent.env", "/opt/ga6/.env"]
+MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES = 20, 256 * 1024, 1024 * 1024
+MAX_PER_HOUR = 10
+PAGES_WAIT_S = 180          # wait until the GitHub Pages link really serves the new file
+IST = timezone(timedelta(hours=5, minutes=30))
+
+PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,4}$")
+FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+BAD_NAME_RE = re.compile(r"(^|/)(\.git|\.env[^/]*|\.ssh|\.github)(/|$)|(^|/)id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|session)$",
+                         re.I)
+SECRET_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|gho_[A-Za-z0-9]{30,}"
+    r"|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}")
+
+
+def out(obj):
+    print(json.dumps(obj))
+    sys.exit(0)
+
+
+def fail(msg):
+    out({"ok": False, "error": msg})
+
+
+def secret_values():
+    vals = set()
+    for p in SECRET_ENV_FILES:
+        try:
+            for line in open(p):
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                v = line.split("=", 1)[1].strip().strip('"').strip("'")
+                if len(v) >= 8:
+                    vals.add(v)
+        except OSError:
+            pass
+    return vals
+
+
+def rate_ok():
+    now = time.time()
+    n = 0
+    try:
+        for line in open(STATE):
+            try:
+                if now - json.loads(line)["t"] < 3600:
+                    n += 1
+            except Exception:
+                pass
+    except OSError:
+        pass
+    return n < MAX_PER_HOUR
+
+
+def git(args, cwd, env):
+    r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=90)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: {(r.stderr or r.stdout)[-400:]}")
+    return r.stdout.strip()
+
+
+def main():
+    try:
+        spec = json.loads(sys.stdin.read() or "{}")
+    except json.JSONDecodeError:
+        fail("spec must be JSON")
+    if not isinstance(spec, dict):
+        fail("spec must be an object")
+    try:
+        repo = json.load(open(CONF))["repo"]
+    except Exception:
+        fail("publishing is not configured on this box (no repo set)")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo):
+        fail("bad repo in config")
+    owner, name = repo.split("/")
+
+    files = spec.get("files")
+    if not isinstance(files, dict) or not files:
+        fail("files must be a non-empty object {path: text}")
+    if len(files) > MAX_FILES:
+        fail(f"at most {MAX_FILES} files")
+    total = 0
+    secrets_now = secret_values()
+    for path, content in files.items():
+        if not isinstance(path, str) or not PATH_RE.match(path) or ".." in path.split("/"):
+            fail(f"bad path {path!r}: use letters, digits, . _ - and up to 5 folder levels")
+        if BAD_NAME_RE.search(path):
+            fail(f"refusing to publish {path!r} (looks like a secret or git/CI file)")
+        if not isinstance(content, str):
+            fail(f"content of {path!r} must be text")
+        size = len(content.encode())
+        if size > MAX_FILE_BYTES:
+            fail(f"{path!r} is larger than {MAX_FILE_BYTES} bytes")
+        total += size
+        if SECRET_RE.search(content) or any(v in content for v in secrets_now):
+            fail(f"refusing to publish {path!r}: it looks like it contains a secret")
+    if total > MAX_TOTAL_BYTES:
+        fail(f"total size over {MAX_TOTAL_BYTES} bytes")
+
+    folder = spec.get("folder")
+    if folder is None:
+        folder = datetime.now(IST).strftime("p2-%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+    if not isinstance(folder, str) or not FOLDER_RE.match(folder):
+        fail("folder must be lowercase letters, digits and dashes (max 40)")
+    message = str(spec.get("message") or f"publish {folder}")[:200]
+
+    if not rate_ok():
+        fail(f"publish rate cap reached ({MAX_PER_HOUR}/hour)")
+
+    work = tempfile.mkdtemp(prefix="tds-publish-")
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": work,
+        "GIT_SSH_COMMAND": f"ssh -i {KEY} -o IdentitiesOnly=yes -o UserKnownHostsFile={KNOWN_HOSTS} "
+                           f"-o StrictHostKeyChecking=accept-new -o BatchMode=yes",
+        "GIT_AUTHOR_NAME": "tds-p2-agent", "GIT_AUTHOR_EMAIL": "tds-p2-agent@users.noreply.github.com",
+        "GIT_COMMITTER_NAME": "tds-p2-agent", "GIT_COMMITTER_EMAIL": "tds-p2-agent@users.noreply.github.com",
+    }
+    try:
+        repo_dir = os.path.join(work, "repo")
+        git(["clone", "-q", "--depth", "1", f"git@github.com:{repo}.git", repo_dir], work, env)
+        branch = git(["rev-parse", "--abbrev-ref", "HEAD"], repo_dir, env) or "main"
+        if not os.path.exists(os.path.join(repo_dir, ".nojekyll")):
+            open(os.path.join(repo_dir, ".nojekyll"), "w").close()   # Pages serves every file as-is
+        for path, content in files.items():
+            dest = os.path.join(repo_dir, folder, path)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "w", newline="") as f:
+                f.write(content)
+        git(["add", "-A"], repo_dir, env)
+        if not git(["status", "--porcelain"], repo_dir, env):
+            sha = git(["rev-parse", "HEAD"], repo_dir, env)
+        else:
+            git(["commit", "-q", "-m", message], repo_dir, env)
+            git(["push", "-q", "origin", branch], repo_dir, env)
+            sha = git(["rev-parse", "HEAD"], repo_dir, env)
+    except Exception as e:
+        fail(str(e))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "a") as f:
+        f.write(json.dumps({"t": time.time(), "folder": folder, "commit": sha, "files": sorted(files)}) + "\n")
+
+    pages = f"https://{owner.lower()}.github.io/{name}/{folder}/"
+    probe = pages + ("index.html" if "index.html" in files else sorted(files)[0])
+    first = files.get("index.html", files[sorted(files)[0]])
+    pages_live, deadline = False, time.time() + (PAGES_WAIT_S if spec.get("wait_pages", True) else 0)
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(probe + f"?v={sha[:8]}{int(time.time())}", headers={"Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                if r.status == 200 and r.read(2_000_000).decode("utf-8", "replace") == first:
+                    pages_live = True
+                    break
+        except Exception:
+            pass
+        time.sleep(8)
+    out({
+        "ok": True,
+        "repo": f"https://github.com/{repo}",
+        "commit": sha,
+        "commit_url": f"https://github.com/{repo}/commit/{sha}",
+        "folder_url": f"https://github.com/{repo}/tree/{branch}/{folder}",
+        "pages_folder_url": pages,
+        "files": {p: {"github": f"https://github.com/{repo}/blob/{sha}/{folder}/{p}",
+                      "raw": f"https://raw.githubusercontent.com/{repo}/{sha}/{folder}/{p}",
+                      "pages": pages + p}
+                  for p in sorted(files)},
+        "pages_live": pages_live,
+        "note": ("The GitHub Pages link is live." if pages_live else
+                 "GitHub Pages had not shown the new files yet; the GitHub links work now, Pages may need another minute."),
+    })
+
+
+if __name__ == "__main__":
+    main()
+```
+
+</details>
+
+<details><summary><code>publish-setup.sh</code> — <a href="https://github.com/christiano-developer/t326tdsiitmbs/blob/main/projects/p2/q-telegram-agent/src/publish-setup.sh">src/publish-setup.sh</a> (click to expand)</summary>
+
+```bash
+#!/bin/bash
+# Optional: let the agent publish files to ONE GitHub repo (and its GitHub Pages site).
+# Run as root after install.sh:   sudo bash publish-setup.sh <owner>/<repo>
+# Prints a public deploy key: add it to that repo with "Allow write access", then turn on Pages.
+set -euo pipefail
+REPO="${1:?usage: sudo bash publish-setup.sh <owner>/<repo>}"
+[[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "bad repo name: $REPO"; exit 1; }
+SRC=$(cd "$(dirname "$0")" && pwd)
+
+install -o root -g root -m 755 "$SRC/tds-publish" /usr/local/sbin/tds-publish
+install -d -m 700 -o root -g root /etc/tds-publish /var/lib/tds-publish
+printf '{"repo": "%s"}\n' "$REPO" > /etc/tds-publish/config.json
+chmod 600 /etc/tds-publish/config.json
+[ -f /etc/tds-publish/id_ed25519 ] || ssh-keygen -q -t ed25519 -N "" -C "tds-p2-publish deploy key" -f /etc/tds-publish/id_ed25519
+chmod 600 /etc/tds-publish/id_ed25519
+
+# the agent may run the publisher as root, but can never read the key itself
+grep -q tds-publish /etc/sudoers.d/tds-agent || echo 'agent ALL=(root) NOPASSWD: /usr/local/sbin/tds-publish' >> /etc/sudoers.d/tds-agent
+visudo -cf /etc/sudoers.d/tds-agent
+
+cat <<EOF
+
+Next, on GitHub (repo $REPO, it must have at least one commit, e.g. a README):
+  1. Settings -> Deploy keys -> Add deploy key, tick "Allow write access", paste:
+
+$(cat /etc/tds-publish/id_ed25519.pub)
+
+  2. Settings -> Pages -> Deploy from a branch -> main, / (root) -> Save
+  3. Test:
+     echo '{"files":{"index.html":"<h1>publish OK</h1>"},"folder":"selftest"}' | sudo -u agent sudo -n /usr/local/sbin/tds-publish
+     -> "ok": true and "pages_live": true (about 30-60 s)
+  4. sudo systemctl restart tds-agent
+EOF
 ```
 
 </details>

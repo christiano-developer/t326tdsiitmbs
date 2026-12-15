@@ -30,11 +30,19 @@ Answer with exactly ONE JSON object and nothing else. Possible actions:
 3. Hand over to the student:
 {"action":"human","summary":"<what is needed and by when>","why":"..."}
    Use for: webcam/microphone/video, physical presence, Google or other sign-in, coordinating with
-   group members, anything needing the student's personal judgement or real-world action, or when
+   group members, anything needing the student's personal judgement or real-world action (publishing files on GitHub is not: use publish), or when
    instructions are ambiguous and a wrong answer cannot be undone.
 
 4. Not a task (confirmation, score, info, chit-chat):
 {"action":"ignore","why":"..."}
+
+5. Publish files to GitHub (one public repo set up for this; it is also served by GitHub Pages):
+{"action":"publish","why":"...","files":{"index.html":"exact content"},"folder":"optional-lowercase-name",
+ "message":"short commit message"}
+   - Text files only: up to 20 files, 256 KB each. Paths like "index.html" or "data/out.json".
+   - You get back the commit and, for each file, its GitHub, raw and GitHub Pages links. Then use
+     "reply" to send the link(s) in the exact format the task asks for.
+   - Never put secrets, tokens, keys or the student's personal data in published files.
 
 Rules:
 - Follow the task's format exactly. Reply text must be only what the task says to send
@@ -49,6 +57,11 @@ Rules:
 - If the bot says an answer was incorrect and invites another try, use the recent chat context to
   find the original task, fix the mistake, and answer again. Do not resend an identical answer.
 - Note the deadline in a task; if it has passed, ignore it.
+- If a task asks to deploy, publish, host or share files, a page or a repo link on GitHub, use publish,
+  then reply with the link it returns: the GitHub Pages link for web pages, the GitHub link for other
+  files, unless the task says otherwise. If the task needs the Pages URL to be live, you may wait up to
+  about 2 minutes by running a sandbox check with network "on". You cannot create other repos, use other
+  accounts or push anywhere else; if the task requires that, hand over.
 - Never use more steps than needed. If a run failed, fix and retry, or hand over.
 """
 

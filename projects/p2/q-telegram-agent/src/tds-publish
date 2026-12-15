@@ -1,0 +1,195 @@
+#!/usr/bin/python3 -I
+"""Root-owned GitHub publisher for the P2 agent. Reads a JSON spec on stdin:
+  {"files": {"relative/path": "text content", ...}, "folder": "optional-name", "message": "optional"}
+pushes those files into ONE folder of ONE repo (the publish repo) with a deploy key the agent
+cannot read, and prints a JSON result with the GitHub and GitHub Pages links.
+Invoked by the agent via: sudo -n /usr/local/sbin/tds-publish
+Everything is enforced here: one repo, sanitized paths, size and rate caps, secret scan."""
+import json, os, re, secrets, shutil, subprocess, sys, tempfile, time, urllib.request
+from datetime import datetime, timezone, timedelta
+
+CONF_DIR = "/etc/tds-publish"
+KEY = f"{CONF_DIR}/id_ed25519"
+KNOWN_HOSTS = f"{CONF_DIR}/known_hosts"
+CONF = f"{CONF_DIR}/config.json"          # {"repo": "owner/name"}
+STATE = "/var/lib/tds-publish/history.jsonl"
+SECRET_ENV_FILES = ["/etc/tds-agent/agent.env", "/opt/ga6/.env"]
+MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES = 20, 256 * 1024, 1024 * 1024
+MAX_PER_HOUR = 10
+PAGES_WAIT_S = 180          # wait until the GitHub Pages link really serves the new file
+IST = timezone(timedelta(hours=5, minutes=30))
+
+PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){0,4}$")
+FOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+BAD_NAME_RE = re.compile(r"(^|/)(\.git|\.env[^/]*|\.ssh|\.github)(/|$)|(^|/)id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|session)$",
+                         re.I)
+SECRET_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|gho_[A-Za-z0-9]{30,}"
+    r"|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}"
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}")
+
+
+def out(obj):
+    print(json.dumps(obj))
+    sys.exit(0)
+
+
+def fail(msg):
+    out({"ok": False, "error": msg})
+
+
+def secret_values():
+    vals = set()
+    for p in SECRET_ENV_FILES:
+        try:
+            for line in open(p):
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                v = line.split("=", 1)[1].strip().strip('"').strip("'")
+                if len(v) >= 8:
+                    vals.add(v)
+        except OSError:
+            pass
+    return vals
+
+
+def rate_ok():
+    now = time.time()
+    n = 0
+    try:
+        for line in open(STATE):
+            try:
+                if now - json.loads(line)["t"] < 3600:
+                    n += 1
+            except Exception:
+                pass
+    except OSError:
+        pass
+    return n < MAX_PER_HOUR
+
+
+def git(args, cwd, env):
+    r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=90)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: {(r.stderr or r.stdout)[-400:]}")
+    return r.stdout.strip()
+
+
+def main():
+    try:
+        spec = json.loads(sys.stdin.read() or "{}")
+    except json.JSONDecodeError:
+        fail("spec must be JSON")
+    if not isinstance(spec, dict):
+        fail("spec must be an object")
+    try:
+        repo = json.load(open(CONF))["repo"]
+    except Exception:
+        fail("publishing is not configured on this box (no repo set)")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9._-]+", repo):
+        fail("bad repo in config")
+    owner, name = repo.split("/")
+
+    files = spec.get("files")
+    if not isinstance(files, dict) or not files:
+        fail("files must be a non-empty object {path: text}")
+    if len(files) > MAX_FILES:
+        fail(f"at most {MAX_FILES} files")
+    total = 0
+    secrets_now = secret_values()
+    for path, content in files.items():
+        if not isinstance(path, str) or not PATH_RE.match(path) or ".." in path.split("/"):
+            fail(f"bad path {path!r}: use letters, digits, . _ - and up to 5 folder levels")
+        if BAD_NAME_RE.search(path):
+            fail(f"refusing to publish {path!r} (looks like a secret or git/CI file)")
+        if not isinstance(content, str):
+            fail(f"content of {path!r} must be text")
+        size = len(content.encode())
+        if size > MAX_FILE_BYTES:
+            fail(f"{path!r} is larger than {MAX_FILE_BYTES} bytes")
+        total += size
+        if SECRET_RE.search(content) or any(v in content for v in secrets_now):
+            fail(f"refusing to publish {path!r}: it looks like it contains a secret")
+    if total > MAX_TOTAL_BYTES:
+        fail(f"total size over {MAX_TOTAL_BYTES} bytes")
+
+    folder = spec.get("folder")
+    if folder is None:
+        folder = datetime.now(IST).strftime("p2-%Y%m%d-%H%M%S-") + secrets.token_hex(2)
+    if not isinstance(folder, str) or not FOLDER_RE.match(folder):
+        fail("folder must be lowercase letters, digits and dashes (max 40)")
+    message = str(spec.get("message") or f"publish {folder}")[:200]
+
+    if not rate_ok():
+        fail(f"publish rate cap reached ({MAX_PER_HOUR}/hour)")
+
+    work = tempfile.mkdtemp(prefix="tds-publish-")
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": work,
+        "GIT_SSH_COMMAND": f"ssh -i {KEY} -o IdentitiesOnly=yes -o UserKnownHostsFile={KNOWN_HOSTS} "
+                           f"-o StrictHostKeyChecking=accept-new -o BatchMode=yes",
+        "GIT_AUTHOR_NAME": "tds-p2-agent", "GIT_AUTHOR_EMAIL": "tds-p2-agent@users.noreply.github.com",
+        "GIT_COMMITTER_NAME": "tds-p2-agent", "GIT_COMMITTER_EMAIL": "tds-p2-agent@users.noreply.github.com",
+    }
+    try:
+        repo_dir = os.path.join(work, "repo")
+        git(["clone", "-q", "--depth", "1", f"git@github.com:{repo}.git", repo_dir], work, env)
+        branch = git(["rev-parse", "--abbrev-ref", "HEAD"], repo_dir, env) or "main"
+        if not os.path.exists(os.path.join(repo_dir, ".nojekyll")):
+            open(os.path.join(repo_dir, ".nojekyll"), "w").close()   # Pages serves every file as-is
+        for path, content in files.items():
+            dest = os.path.join(repo_dir, folder, path)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "w", newline="") as f:
+                f.write(content)
+        git(["add", "-A"], repo_dir, env)
+        if not git(["status", "--porcelain"], repo_dir, env):
+            sha = git(["rev-parse", "HEAD"], repo_dir, env)
+        else:
+            git(["commit", "-q", "-m", message], repo_dir, env)
+            git(["push", "-q", "origin", branch], repo_dir, env)
+            sha = git(["rev-parse", "HEAD"], repo_dir, env)
+    except Exception as e:
+        fail(str(e))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "a") as f:
+        f.write(json.dumps({"t": time.time(), "folder": folder, "commit": sha, "files": sorted(files)}) + "\n")
+
+    pages = f"https://{owner.lower()}.github.io/{name}/{folder}/"
+    probe = pages + ("index.html" if "index.html" in files else sorted(files)[0])
+    first = files.get("index.html", files[sorted(files)[0]])
+    pages_live, deadline = False, time.time() + (PAGES_WAIT_S if spec.get("wait_pages", True) else 0)
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(probe + f"?v={sha[:8]}{int(time.time())}", headers={"Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                if r.status == 200 and r.read(2_000_000).decode("utf-8", "replace") == first:
+                    pages_live = True
+                    break
+        except Exception:
+            pass
+        time.sleep(8)
+    out({
+        "ok": True,
+        "repo": f"https://github.com/{repo}",
+        "commit": sha,
+        "commit_url": f"https://github.com/{repo}/commit/{sha}",
+        "folder_url": f"https://github.com/{repo}/tree/{branch}/{folder}",
+        "pages_folder_url": pages,
+        "files": {p: {"github": f"https://github.com/{repo}/blob/{sha}/{folder}/{p}",
+                      "raw": f"https://raw.githubusercontent.com/{repo}/{sha}/{folder}/{p}",
+                      "pages": pages + p}
+                  for p in sorted(files)},
+        "pages_live": pages_live,
+        "note": ("The GitHub Pages link is live." if pages_live else
+                 "GitHub Pages had not shown the new files yet; the GitHub links work now, Pages may need another minute."),
+    })
+
+
+if __name__ == "__main__":
+    main()
