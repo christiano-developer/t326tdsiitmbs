@@ -7,7 +7,7 @@ with Claude Code** and runs two unattended agents on it:
 |---|---|---|
 | [1. The box](#part-1-the-box-aws-claude-code) | an AWS EC2 server you reach from the browser, ready for Claude Code | ~20 min, once |
 | [2. GA6 chart watcher](#part-2-ga6-the-chart-without-a-csv) | notices the GA6 chart window, reads the chart, publishes and submits | ~15 min |
-| [3. P2 Telegram agent](#part-3-project-2-telegram-agent) | answers `@tdsiitmbot` for you, runs code in a sandbox | ~30 min |
+| [3. P2 Telegram agent](#part-3-project-2-telegram-agent) | answers `@tdsiitmbot` for you, runs code in a sandbox, can publish to GitHub | ~30 min |
 | [4. Other clouds, other agents](#part-4-other-clouds-and-other-agents) | the same on Google Cloud, Azure, a home server…; Gemini CLI, Codex… | reference |
 | [5. Run, cost, clean up](#part-5-run-cost-clean-up) | daily commands, ~$13.5/month, teardown | reference |
 | [6. Security](#part-6-security-what-each-agent-can-see-and-do) | what each agent reads and can send, the real risks, quick checks | **read before running** |
@@ -24,7 +24,7 @@ for P2, the Telegram account you use for the course.
   any chat, and never commit them; the repo has `.env.example` files with names only.
 - **Each agent runs as its own Linux user** with its own Claude login, so one can't read the other's secrets.
 - **Using an AI agent to follow this guide?** It can run every shell command, but some steps only you can do: the
-  AWS console clicks (1.1–1.3), the GitHub deploy key (2.2), the Claude logins (2.3, 3.3), typing your secrets (2.4)
+  AWS console clicks (1.1–1.3), the GitHub deploy keys (2.2, 3.5), the Claude logins (2.3, 3.3), typing your secrets (2.4)
   and the Telegram login code and 2FA (3.2). Never paste those into the agent's chat.
 - **Read [Part 6. Security](#part-6-security-what-each-agent-can-see-and-do)** before running either agent on your own accounts.
 - **The AI does the thinking, plain code does the rest.** Polling, timing, publishing and submitting are scripts;
@@ -233,6 +233,20 @@ Full guide with expected outputs, the `!pause` / `!skip` controls and troublesho
 [P2 deploy.md](https://christiano-developer.github.io/t326tdsiitmbs/sections/projects/p2/q-telegram-agent/deploy/). If you also run GA6, rerun its `setup.sh` now so
 its alerts come here too.
 
+### 3.5 Optional: let it publish to GitHub
+
+For tasks like *"deploy this page and send the link"*. Create an empty **public** repo with a README (e.g.
+`tds-p2-publish`), then on the box:
+
+```bash
+cd /root/tds/projects/p2/q-telegram-agent/src
+sudo bash publish-setup.sh <your-github-user>/tds-p2-publish      # prints a deploy key
+```
+
+In the repo: **Settings → Deploy keys** → add the printed key with **Allow write access**; **Settings → Pages** →
+*Deploy from a branch*, `main`, `/ (root)`. Run the test line the script prints (`"ok": true, "pages_live": true`), then
+`sudo systemctl restart tds-agent`. Limits and checks: [deploy.md → Publishing to GitHub](https://christiano-developer.github.io/t326tdsiitmbs/sections/projects/p2/q-telegram-agent/deploy/#publishing-to-github-optional).
+
 ---
 
 ## Part 4. Other clouds and other agents
@@ -304,7 +318,7 @@ Notes:
 **Cost (Mumbai, 24/7):** t4g.small ≈ $8.2 + public IPv4 ≈ $3.65 + 20 GB disk ≈ $1.8 → **≈ $13.5 / month**. Claude
 usage comes from your subscription.
 
-**Clean up when done:** disable the services → delete the GitHub deploy key → Telegram *Settings → Devices*, end the
+**Clean up when done:** disable the services → delete the GitHub deploy keys (GA6 and, if used, P2 publish) → Telegram *Settings → Devices*, end the
 agent's session → **EC2 → Terminate** the instance → delete the security group, the budget and the IAM role.
 
 ---
@@ -328,6 +342,11 @@ The sender is checked by Telegram **account ID**, so renaming an account to "tds
 
 **Where it can send:** answers go **only to `@tdsiitmbot`** (hard-coded; the AI decides *what* to say, never *who*
 to); alerts and GA6 lines go only to your Saved Messages. There is a cap on replies per hour.
+
+**Publishing (only if you did 3.5):** the AI can ask a root-only helper to push files into **one folder of one
+repo**. It never sees the deploy key. The helper refuses unsafe names, anything that looks like a key or token (or
+any value from the box's secrets files), more than 20 files or 1 MB, and more than 10 publishes an hour. Each publish
+also shows up in your Saved Messages.
 
 **Code it runs** goes through nsjail: its own read-only system, no network unless the task needs it, no access to
 the AWS metadata endpoint or your files, and memory and time limits.
@@ -353,7 +372,7 @@ other students), add `if not event.is_private: return` as the first line of `on_
 | **Your AWS account** | A leaked login can run up a bill | MFA on root, keep the budget alert, don't create access keys you don't use |
 | **Tricky text sent to the agent** (prompt injection) | The AI reads whatever the course bot sends | Already contained: sandboxed code, replies only to `@tdsiitmbot`, reply cap. The stricter option in 6.1 narrows it further |
 | **Your Telegram account** | Whoever has it can use `!send` / `!pause` | Turn on Telegram 2FA (cloud password) |
-| **Claude and GitHub logins on the box** | Leftover access after the course | At clean-up, delete the deploy key and terminate the box (Part 5) |
+| **Claude and GitHub logins on the box** | Leftover access after the course | At clean-up, delete the deploy keys (GA6 report repo, P2 publish repo) and terminate the box (Part 5) |
 
 ### 6.4 Quick checks
 
