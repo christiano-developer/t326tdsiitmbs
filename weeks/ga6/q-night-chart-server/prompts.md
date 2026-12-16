@@ -136,3 +136,18 @@ reomve the mac/local based write up
   standalone `setup.sh` (Node 22 for ARM or x86, P2 alerts optional, `ga6-watcher` helper). Redeployed on the box:
   status OK, publish OK, mock chart 12/12.
 
+---
+
+## P10
+
+- **Tool / model:** Claude (desktop app), Opus 5.5, with the AWS MCP connector
+- **Goal:** keep the exam token away from the agent
+
+```text
+cant we have fucn that does htat, part of taking hte token , and we hand the fuction to the agent to run/call ?
+```
+
+- **Result:** `keyproxy.py` (own user, root-only secrets) adds the email and token to exam requests and swaps them for
+  placeholders in replies; watcher and agent never hold them. Agent file tools denied secret paths; token-gated mock
+  chart + leak check. On the box: check OK, publish OK, mock 12/12, leak check clean.
+

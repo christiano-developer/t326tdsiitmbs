@@ -22,10 +22,11 @@ Then, as `setup.sh` prints at the end:
    *Settings → Deploy keys* with **Allow write access**. Check: `sudo -u ga6 ssh -T git@github.com` greets that repo.
 2. **Claude:** `sudo -iu ga6 /home/ga6/.local/bin/claude`, sign in, `/exit`.
 3. **Secrets:** copy your chart link from the GA6 page (browser console:
-   `copy(document.querySelector('a[href^="/questionData"]').href)`) and write `/opt/ga6/.env` with the one-liner in
-   the guide's [section 2.4](https://christiano-developer.github.io/t326tdsiitmbs/agent-box/#24-your-secrets).
-4. **Test:** `sudo ga6-watcher --check`, `--publish-test`, `--test` → `status OK`, `PUBLISH TEST PASSED`,
-   `TEST PASSED: 12/12 exact`.
+   `copy(document.querySelector('a[href^="/questionData"]').href)`), then `sudo ga6-secrets` and paste it at the
+   hidden prompt, plus `<you>/tds-ga6-chart`. The email and token go only to the key proxy (root-only file); the
+   watcher and its AI see placeholders (see [approaches.md](approaches.md#keeping-the-token-away-from-the-ai-16-dec)).
+4. **Test:** `sudo ga6-watcher --check`, `--publish-test`, `--test` → `key proxy …: OK`, `status OK`,
+   `PUBLISH TEST PASSED`, `LEAK CHECK: clean`, `TEST PASSED: 12/12 exact`.
 5. **Start:** `sudo systemctl enable --now tds-ga6-watcher`. Alerts go to `/opt/ga6/watcher.log`, and to Telegram if
    the Project 2 agent is on the same box.
 
@@ -37,12 +38,13 @@ only. Chart values differ per user.
 
 <details><summary><code>src/watcher.py</code> (click to expand)</summary>
 
-~~~~python
+```python
 #!/usr/bin/env python3
 """GA6 chart watcher: poll every 30 s; when the chart opens run an agent CLI, publish, submit.
 
   python watcher.py --check          one status request, then exit
-  python watcher.py --test           run the agent on a local mock chart (publishes nothing)
+  python watcher.py --test           run the agent on a local, token-protected mock chart through the key proxy
+                                     (publishes nothing) and check that the token never reached the agent
   python watcher.py --publish-test   push a dummy report to the GitHub repo (submits nothing)
   python watcher.py                  watch forever (what systemd runs)
 
@@ -50,6 +52,10 @@ While it runs, create test.now or publish-test.now next to this file to run thos
 
 During a window: the deadline is re-read every 15 s; any new valid report.json is submitted at once (best score
 counts), then the agent keeps improving; attempts repeat until full marks, the window closes, or time runs out.
+
+Key proxy (GA6_KEYPROXY=http://127.0.0.1:8765): the email and quiz token live only in keyproxy.py's process (its own
+user, root-only secrets file). The watcher and the agent use the placeholders __GA6_EMAIL__ / __GA6_SIGN__ and talk to
+the exam site through the proxy, which swaps the real values in on the way out and back out of everything returned.
 """
 import functools, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http import server as httpserver
@@ -71,6 +77,11 @@ NO_DEADLINE = 1200   # agent time per attempt when no deadline is known
 MAX_ATTEMPTS = 6
 MIN_RUN = 60         # do not start an attempt with less agent time than this
 FILES = ("report.json", "README.md", "extract.txt", "deadline.txt")
+KEYPROXY = os.environ.get("GA6_KEYPROXY", "").rstrip("/")   # e.g. http://127.0.0.1:8765; empty = direct (old) mode
+PH_EMAIL, PH_SIGN = "__GA6_EMAIL__", "__GA6_SIGN__"
+# Files and folders the agent's file tools may never touch (secrets, keys, this code, other processes).
+AGENT_DENY = ["//opt/ga6/**", "//home/ga6/.ssh/**", "//home/ga6/.claude/**", "//home/ga6/.claude.json",
+              "//etc/tds-ga6/**", "//proc/**", "//usr/local/lib/tds-ga6/**", "//var/lib/tds-notify/**"]
 
 
 def log(msg):
@@ -95,18 +106,33 @@ def config():
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
                 env[k.strip()] = v.strip()
+    if KEYPROXY:  # the real values live only in the key proxy; this process never holds them
+        env["EMAIL"], env["QUIZ_SIGN"] = PH_EMAIL, PH_SIGN
     return env
+
+
+def api():
+    """Where exam requests go: the local key proxy if configured, else the exam site directly."""
+    return KEYPROXY or BASE
+
+
+def keyproxy_ok():
+    try:
+        with urllib.request.urlopen(KEYPROXY + "/__keyproxy_health__", timeout=5) as r:
+            return r.status == 200
+    except Exception:
+        return False
 
 
 def http(path, cfg, body=None):
     path = PATHS.get(path, path)
     headers = {"User-Agent": "Mozilla/5.0 (ga6-watcher)", "Accept": "application/json"}
     if body is None:
-        url = f"{BASE}{path}?" + urllib.parse.urlencode(
+        url = f"{api()}{path}?" + urllib.parse.urlencode(
             {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "questionId": QID})
         data = None
     else:
-        url, data = BASE + path, json.dumps(body).encode()
+        url, data = api() + path, json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=30) as r:
@@ -194,7 +220,8 @@ def agent_command(prompt, cfg):
     mcp = os.environ.get("MCP_CONFIG") or cfg.get("MCP_CONFIG") or str(HERE / "mcp.json")
     return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--strict-mcp-config",
             "--mcp-config", mcp, "--allowedTools", "Read,Write,Edit,mcp__playwright",
-            "--disallowedTools", "Bash,WebFetch,WebSearch,Task,NotebookEdit"]
+            "--disallowedTools", ",".join(["Bash", "WebFetch", "WebSearch", "Task", "NotebookEdit"] +
+                                          [f"{t}({p})" for p in AGENT_DENY for t in ("Read", "Edit")])]  # Edit covers all edit tools
 
 
 def start_agent(work, chart_url, budget, feedback=""):
@@ -273,6 +300,7 @@ def try_report(work):
 def scrub(text, cfg):
     """Remove sign-in links, tokens and identifiers before anything goes public."""
     text = re.sub(r"https?://exam\.sanand\.workers\.dev\S*", "<chart-url>", text)
+    text = re.sub(r"https?://(127\.0\.0\.1|localhost):\d+\S*", "<chart-url>", text)
     for secret in (cfg["QUIZ_SIGN"], cfg["EMAIL"], cfg["EMAIL"].split("@")[0]):
         for form in (secret, urllib.parse.quote(secret, safe="")):
             text = text.replace(form, "<redacted>")
@@ -310,7 +338,7 @@ def publish(work, cfg, report=None):
 def handle_window(cfg, status):
     check_question("window opened")
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    chart = f"{BASE}{PATHS['chart']}?" + urllib.parse.urlencode(
+    chart = f"{api()}{PATHS['chart']}?" + urllib.parse.urlencode(
         {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "questionId": QID})
     st = {"deadline": status.get("deadline"), "active": True, "score": float(status.get("score") or 0),
           "page_deadline": None}
@@ -419,26 +447,81 @@ def publish_test(cfg):
     return 1
 
 
+TEST_EMAIL, TEST_SIGN = "mock.student4242@example.org", "MockSign-7f3a9c2e5b1d4e6f"
+
+
+def load_keyproxy():
+    """The root-owned copy the service runs (the agent cannot edit it), else the one next to this file."""
+    for d in ("/usr/local/lib/tds-ga6", str(HERE)):
+        if Path(d, "keyproxy.py").exists():
+            sys.path.insert(0, d)
+            import keyproxy
+            return keyproxy
+    raise RuntimeError("keyproxy.py not found")
+
+
 def self_test():
-    """Full agent run against a local canvas chart (served on 127.0.0.1) whose values show only on hover."""
+    """Full agent run against a local canvas chart (values only on hover) that, like the real one, needs the email and
+    token on the page and on its data request. The agent reaches it only through the key proxy, holding placeholders;
+    afterwards every file it produced is searched for the test token and email."""
     work = RUNS / f"test-{datetime.now():%Y%m%d-%H%M%S}"
     work.mkdir(parents=True)
     truth = {f"D{i:02d}": 10000 + (i * 7919) % 48611 for i in range(1, 13)}
-    page = work / MOCK_PAGE
-    page.write_text((HERE / "mock_chart.html").read_text().replace("__DATA__", json.dumps(list(truth.items()))))
-    handler = functools.partial(httpserver.SimpleHTTPRequestHandler, directory=str(work))
-    server = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    log("running the agent on the mock chart (a few minutes)...")
-    run_agent(work, f"http://127.0.0.1:{server.server_port}/{MOCK_PAGE}", 600)
-    server.shutdown()
+    tpl = (HERE / "mock_chart.html").read_text()
+
+    class Upstream(httpserver.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            ok = q.get("email") == TEST_EMAIL and q.get("quizSign") == TEST_SIGN
+            if u.path == PATHS["chart"] and ok:
+                origin = f"http://127.0.0.1:{self.server.server_port}"
+                body, ctype = (tpl.replace("__EMAIL__", TEST_EMAIL).replace("__SIGN__", TEST_SIGN)
+                               .replace("__ORIGIN__", origin)), "text/html; charset=utf-8"
+            elif u.path == "/mockdata" and ok:
+                body, ctype = json.dumps(list(truth.items())), "application/json"
+            else:
+                self.send_response(403 if u.path in (PATHS["chart"], "/mockdata") else 404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+    upstream = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    proxy = load_keyproxy().make_server(f"http://127.0.0.1:{upstream.server_port}", TEST_EMAIL, TEST_SIGN)
+    for srv in (upstream, proxy):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    chart = f"http://127.0.0.1:{proxy.server_port}{PATHS['chart']}?" + urllib.parse.urlencode(
+        {"email": PH_EMAIL, "quizSign": PH_SIGN, "questionId": QID})
+    log("running the agent on the token-protected mock chart via the key proxy (a few minutes)...")
+    started = time.time()
+    run_agent(work, chart, 600)
+    upstream.shutdown()
+    proxy.shutdown()
+
+    secrets = {TEST_SIGN, TEST_EMAIL, TEST_EMAIL.split("@")[0]}
+    secrets |= {urllib.parse.quote(x, safe="") for x in secrets}
+    leaks = []
+    for root in (work, RUNS / "playwright"):
+        for f in root.rglob("*") if root.exists() else []:
+            if f.is_file() and f.stat().st_mtime >= started - 5:
+                data = f.read_bytes()
+                leaks += [f"{f.name}" for x in secrets if x.encode() in data]
+    log("LEAK CHECK: " + ("clean (the test token and email never reached the agent)" if not leaks
+                          else "FAILED, found in: " + ", ".join(sorted(set(leaks)))))
     got = (try_report(work) or {}).get("values")
     if not got:
         log(f"TEST FAILED: no valid report.json. See {work / 'agent.log'}")
         return 1
     right = sum(got.get(k) == v for k, v in truth.items())
-    log(f"TEST {'PASSED' if right == len(truth) else 'FAILED'}: {right}/{len(truth)} exact. Log: {work / 'agent.log'}")
-    return 0 if right == len(truth) else 1
+    passed = right == len(truth) and not leaks
+    log(f"TEST {'PASSED' if passed else 'FAILED'}: {right}/{len(truth)} exact. Log: {work / 'agent.log'}")
+    return 0 if passed else 1
 
 
 def main():
@@ -450,12 +533,18 @@ def main():
     if "--publish-test" in sys.argv:
         return publish_test(cfg)
     if "--check" in sys.argv:
+        if KEYPROXY:
+            log(f"key proxy {KEYPROXY}: " + ("OK" if keyproxy_ok() else "NOT REACHABLE (sudo systemctl status tds-ga6-keyproxy)"))
+        else:
+            log("key proxy: off (direct mode: EMAIL and QUIZ_SIGN are read from .env)")
         check_question("check")
         log(f"question text: {len(QUESTION['text'])} chars, endpoints {PATHS}")
         s = http("status", cfg)
         log(f"status OK: active={s.get('active')} best score={s.get('score')}")
         return 0
-    log("watching")
+    log("watching" + (" through the key proxy" if KEYPROXY else " (direct mode, no key proxy)"))
+    if KEYPROXY and not keyproxy_ok():
+        notify("GA6 key proxy is not reachable; the watcher will keep retrying. Check tds-ga6-keyproxy.")
     check_question("start")
     handled, beat, errors = False, 0, 0
     while True:
@@ -487,13 +576,14 @@ def main():
             if errors in (6, 60):  # maybe the page moved the endpoint: re-read it
                 check_question("status keeps failing")
             if errors == 10:
-                notify("Watcher cannot read the chart status. Check watcher.log.")
+                notify("Watcher cannot read the chart status" + (" (key proxy down?)" if KEYPROXY and not keyproxy_ok()
+                                                                else "") + ". Check watcher.log.")
         time.sleep(POLL)
 
 
 if __name__ == "__main__":
     sys.exit(main())
-~~~~
+```
 
 </details>
 
@@ -523,30 +613,31 @@ Never put the URL, any token or any email address into those files. Verify the c
 
 <details><summary><code>src/setup.sh</code> (click to expand)</summary>
 
-~~~~bash
+```bash
 #!/bin/bash
 # GA6 night-chart watcher: one-time setup on an Ubuntu 22.04/24.04 server (ARM or x86).
 #   sudo bash setup.sh        (from this folder; safe to run again)
 # Installs: 2 GB swap (if none), Node 22, user ga6, the watcher in /opt/ga6, the Playwright MCP + headless
-# Chromium, Claude Code for ga6, an SSH deploy key, the systemd service (installed, NOT started) and the
-# `ga6-watcher` helper. If the Project 2 Telegram agent is on this box (user `agent`), alerts go to Telegram too.
+# Chromium, Claude Code for ga6, an SSH deploy key, the key proxy (user ga6key; holds the exam email and token so the
+# watcher and its AI never do), the systemd services (watcher installed, NOT started) and the `ga6-watcher` /
+# `ga6-secrets` helpers. If the Project 2 Telegram agent is on this box (user `agent`), alerts go to Telegram too.
 set -euo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 PLAYWRIGHT_MCP_VERSION=0.0.87          # the version this was tested with
 [ "$(id -u)" = 0 ] || { echo "Run with sudo: sudo bash setup.sh"; exit 1; }
 
-echo "== 1/9 swap"
+echo "== 1/10 swap"
 if [ -z "$(swapon --show)" ]; then
   fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
   grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 swapon --show | tail -n +2
 
-echo "== 2/9 packages"
+echo "== 2/10 packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq && apt-get install -y -qq git python3 curl xz-utils ca-certificates openssh-client >/dev/null
 
-echo "== 3/9 Node 22 (/opt/node22)"
+echo "== 3/10 Node 22 (/opt/node22)"
 if ! /opt/node22/bin/node -v 2>/dev/null | grep -q '^v2[2-9]'; then
   case "$(uname -m)" in aarch64|arm64) ARCH=arm64 ;; x86_64|amd64) ARCH=x64 ;; *) echo "unsupported CPU $(uname -m)"; exit 1 ;; esac
   cd /tmp
@@ -561,13 +652,13 @@ fi
 export PATH=/opt/node22/bin:$PATH
 AS_GA6="sudo -u ga6 env HOME=/home/ga6 PATH=/opt/node22/bin:/home/ga6/.local/bin:/usr/local/bin:/usr/bin:/bin"
 
-echo "== 4/9 user ga6 + files in /opt/ga6"
+echo "== 4/10 user ga6 + files in /opt/ga6"
 id ga6 >/dev/null 2>&1 || useradd -r -m -d /home/ga6 -s /bin/bash ga6
 install -d -o ga6 -g ga6 -m 700 /opt/ga6 /home/ga6/tds-ga6-runs
 for f in watcher.py prompt.md mock_chart.html mcp.json; do install -o ga6 -g ga6 -m 600 "$SRC/$f" "/opt/ga6/$f"; done
 [ -f /opt/ga6/watcher.log ] || install -o ga6 -g ga6 -m 600 /dev/null /opt/ga6/watcher.log
 
-echo "== 5/9 Playwright MCP $PLAYWRIGHT_MCP_VERSION + headless Chromium"
+echo "== 5/10 Playwright MCP $PLAYWRIGHT_MCP_VERSION + headless Chromium"
 cd /opt/ga6
 [ -f package.json ] || $AS_GA6 npm init -y >/dev/null
 $AS_GA6 npm install --silent --no-fund --no-audit "@playwright/mcp@$PLAYWRIGHT_MCP_VERSION"
@@ -575,11 +666,11 @@ $AS_GA6 npm install --silent --no-fund --no-audit "@playwright/mcp@$PLAYWRIGHT_M
 $AS_GA6 /opt/ga6/node_modules/.bin/playwright install chromium >/dev/null
 cd "$SRC"
 
-echo "== 6/9 Claude Code for ga6"
+echo "== 6/10 Claude Code for ga6"
 [ -x /home/ga6/.local/bin/claude ] || sudo -iu ga6 bash -c 'curl -fsSL https://claude.ai/install.sh | bash' >/dev/null 2>&1
 /home/ga6/.local/bin/claude --version
 
-echo "== 7/9 git identity + SSH deploy key"
+echo "== 7/10 git identity + SSH deploy key"
 cd /tmp     # ga6 may not be able to enter the folder this script runs from
 $AS_GA6 git config --global user.name ga6-watcher
 $AS_GA6 git config --global user.email ga6-watcher@users.noreply.github.com
@@ -589,7 +680,7 @@ ssh-keyscan -t ed25519 github.com 2>/dev/null > /home/ga6/.ssh/known_hosts && ch
 
 cd "$SRC"
 
-echo "== 8/9 alerts"
+echo "== 8/10 alerts"
 if id agent >/dev/null 2>&1; then      # Project 2 Telegram agent present: it forwards these lines to Saved Messages
   install -d -o ga6 -g agent -m 2750 /var/lib/tds-notify
   [ -f /var/lib/tds-notify/ga6.log ] || install -o ga6 -g agent -m 640 /dev/null /var/lib/tds-notify/ga6.log
@@ -600,7 +691,21 @@ else
 fi
 echo "alerts: $NOTIFY"
 
-echo "== 9/9 service + helper"
+echo "== 9/10 key proxy (user ga6key)"
+id ga6key >/dev/null 2>&1 || useradd -r -M -d /nonexistent -s /usr/sbin/nologin ga6key
+install -d -o root -g root -m 755 /usr/local/lib/tds-ga6
+install -o root -g root -m 644 "$SRC/keyproxy.py" /usr/local/lib/tds-ga6/keyproxy.py
+install -d -o root -g root -m 700 /etc/tds-ga6
+install -o root -g root -m 755 "$SRC/ga6-secrets" /usr/local/sbin/ga6-secrets
+# Migrate an older install: move EMAIL / QUIZ_SIGN out of /opt/ga6/.env (which the agent can read) into the root-only file.
+if [ ! -f /etc/tds-ga6/keyproxy.env ] && grep -qs '^QUIZ_SIGN=.' /opt/ga6/.env; then
+  ( umask 077; sed -n -e 's/^EMAIL=/GA6_EMAIL=/p' -e 's/^QUIZ_SIGN=/GA6_QUIZ_SIGN=/p' /opt/ga6/.env > /etc/tds-ga6/keyproxy.env )
+  sed -i -e '/^EMAIL=/d' -e '/^QUIZ_SIGN=/d' /opt/ga6/.env
+  echo "moved EMAIL and QUIZ_SIGN from /opt/ga6/.env into /etc/tds-ga6/keyproxy.env (root-only)"
+fi
+install -m 644 "$SRC/tds-ga6-keyproxy.service" /etc/systemd/system/tds-ga6-keyproxy.service
+
+echo "== 10/10 service + helpers"
 if id agent >/dev/null 2>&1; then
   install -m 644 "$SRC/tds-ga6-watcher.service" /etc/systemd/system/tds-ga6-watcher.service
 else
@@ -611,9 +716,12 @@ cat > /usr/local/bin/ga6-watcher <<'H'
 #!/bin/bash
 # Run the GA6 watcher by hand as user ga6, e.g.  sudo ga6-watcher --check | --publish-test | --test
 exec sudo -u ga6 env HOME=/home/ga6 TZ=Asia/Kolkata PATH=/opt/node22/bin:/home/ga6/.local/bin:/usr/local/bin:/usr/bin:/bin \
-  GA6_RUNS=/home/ga6/tds-ga6-runs MCP_CONFIG=/opt/ga6/mcp.json python3 /opt/ga6/watcher.py "$@"
+  GA6_RUNS=/home/ga6/tds-ga6-runs MCP_CONFIG=/opt/ga6/mcp.json GA6_KEYPROXY=http://127.0.0.1:8765 \
+  python3 /opt/ga6/watcher.py "$@"
 H
 chmod 755 /usr/local/bin/ga6-watcher
+systemctl enable -q tds-ga6-keyproxy
+if [ -f /etc/tds-ga6/keyproxy.env ]; then systemctl restart tds-ga6-keyproxy; fi
 
 cat <<DONE
 
@@ -623,11 +731,228 @@ Setup done. Next (by hand):
     $(cat /home/ga6/.ssh/id_ed25519.pub)
     Check: sudo -u ga6 ssh -T git@github.com   (must greet <you>/tds-ga6-chart)
  2. Claude login:  sudo -iu ga6 /home/ga6/.local/bin/claude   (sign in, then /exit)
- 3. Secrets:       sudo -u ga6 nano /opt/ga6/.env   (see env.example)  then  sudo chmod 600 /opt/ga6/.env
+ 3. Secrets:       sudo ga6-secrets   (paste the chart link at the hidden prompt, then user/repo)
  4. Tests:         sudo ga6-watcher --check ; sudo ga6-watcher --publish-test ; sudo ga6-watcher --test
  5. Start:         sudo systemctl enable --now tds-ga6-watcher ; sudo tail -f /opt/ga6/watcher.log
 DONE
-~~~~
+```
+
+</details>
+
+<details><summary><code>src/keyproxy.py</code> (click to expand)</summary>
+
+```python
+#!/usr/bin/env python3
+"""GA6 key proxy: the only process that holds your exam EMAIL and QUIZ_SIGN.
+
+The watcher and the AI agent talk to the exam site through this proxy on 127.0.0.1 and use placeholders
+(__GA6_EMAIL__, __GA6_SIGN__) wherever the site expects your email or sign-in token:
+
+  request:  placeholders in the path, query or body are replaced with the real values, then sent upstream
+  response: the real values (and your roll number) are replaced with placeholders, and links to the exam site
+            are rewritten to point back at this proxy, so pages and their scripts keep working
+
+So the token never reaches the watcher, the AI, its browser, its logs or anything it publishes.
+
+Run by systemd as its own user (`ga6key`) with the secrets in /etc/tds-ga6/keyproxy.env (root-only):
+  GA6_EMAIL=...  GA6_QUIZ_SIGN=...  [GA6_PROXY_PORT=8765]  [GA6_UPSTREAM=https://exam.sanand.workers.dev]
+Health check: http://127.0.0.1:8765/__keyproxy_health__
+"""
+import gzip, os, sys, urllib.error, urllib.parse, urllib.request, zlib
+from http import server as httpserver
+
+PH_EMAIL, PH_SIGN, PH_USER = "__GA6_EMAIL__", "__GA6_SIGN__", "__GA6_USER__"
+UPSTREAM_DEFAULT = "https://exam.sanand.workers.dev"
+TEXT_TYPES = ("text/", "javascript", "json", "xml", "svg", "x-www-form-urlencoded")
+HOP = {"host", "connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+       "content-length", "accept-encoding"}
+DROP_RESP = {"connection", "keep-alive", "transfer-encoding", "content-length", "content-encoding",
+             "strict-transport-security", "alt-svc"}
+
+
+def forms(value):
+    """The ways a value can appear in a page or URL: raw, %-encoded, +-encoded, JSON-escaped."""
+    out = {value, urllib.parse.quote(value, safe=""), urllib.parse.quote_plus(value), value.replace("/", "\\/")}
+    return sorted((f for f in out if f), key=len, reverse=True)
+
+
+def make_handler(upstream, email, sign):
+    upstream = upstream.rstrip("/")
+    up = urllib.parse.urlsplit(upstream)
+    user = email.split("@")[0]
+    # longest first, so the email is replaced before its own local part (the roll number)
+    secret_pairs = [(f, PH_EMAIL) for f in forms(email)] + [(f, PH_SIGN) for f in forms(sign)]
+    if len(user) >= 6:                                # the roll number; skip if too short to be unique
+        secret_pairs += [(f, PH_USER) for f in forms(user)] + [(f, PH_USER) for f in forms(user.upper())]
+    secret_pairs.sort(key=lambda p: len(p[0]), reverse=True)
+
+    def to_upstream(text, quoted):
+        q = (lambda v: urllib.parse.quote(v, safe="@")) if quoted else (lambda v: v)
+        return text.replace(PH_EMAIL, q(email)).replace(PH_SIGN, q(sign)).replace(PH_USER, q(user))
+
+    def scrub(text, local_origin):
+        for real, ph in secret_pairs:
+            text = text.replace(real, ph)
+        host = up.netloc
+        for a, b in ((f"{up.scheme}://{host}", local_origin), (f"{up.scheme}:\\/\\/{host}", local_origin.replace("/", "\\/")),
+                     (f"//{host}", "//" + local_origin.split("://", 1)[1])):
+            text = text.replace(a, b)
+        return text
+
+    class Handler(httpserver.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "ga6-keyproxy"
+
+        def log_message(self, fmt, *args):            # never log paths: they could carry values
+            sys.stderr.write(f"{self.command} {self.path.split('?')[0][:80]} -> {getattr(self, '_code', '?')}\n")
+
+        def _send(self, code, headers, body):
+            self._code = code
+            self.send_response(code)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _proxy(self):
+            if self.path == "/__keyproxy_health__":
+                return self._send(200, [("Content-Type", "text/plain")], b"ok\n")
+            if not self.path.startswith("/") or self.path.startswith("//"):
+                return self._send(400, [("Content-Type", "text/plain")], b"bad path\n")
+            local_origin = f"http://{self.headers.get('Host') or '127.0.0.1'}"
+            url = upstream + to_upstream(self.path, quoted=True)
+            n = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(n) if n else None
+            if body:
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                body = to_upstream(body.decode("utf-8", "replace"), quoted="urlencoded" in ctype).encode()
+            headers = {}
+            for k, v in self.headers.items():
+                if k.lower() in HOP:
+                    continue
+                if k.lower() in ("origin", "referer"):
+                    v = v.replace(local_origin, upstream)
+                headers[k] = to_upstream(v, quoted=k.lower() in ("referer",))
+            headers["Accept-Encoding"] = "identity"
+            req = urllib.request.Request(url, data=body, headers=headers, method=self.command)
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    code, rh, raw = r.status, r.getheaders(), r.read()
+            except urllib.error.HTTPError as e:
+                code, rh, raw = e.code, e.headers.items(), e.read()
+            except Exception as e:
+                return self._send(502, [("Content-Type", "text/plain")], f"upstream error: {type(e).__name__}\n".encode())
+            enc = next((v.lower() for k, v in rh if k.lower() == "content-encoding"), "")
+            if enc == "gzip":
+                raw = gzip.decompress(raw)
+            elif enc == "deflate":
+                raw = zlib.decompress(raw)
+            ctype = next((v.lower() for k, v in rh if k.lower() == "content-type"), "")
+            if any(t in ctype for t in TEXT_TYPES) or not ctype:
+                try:
+                    raw = scrub(raw.decode("utf-8"), local_origin).encode("utf-8")
+                except UnicodeDecodeError:
+                    pass
+            out = [(k, scrub(v, local_origin)) for k, v in rh if k.lower() not in DROP_RESP]
+            self._send(code, out, raw)
+
+        do_GET = do_POST = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _proxy
+
+    return Handler
+
+
+def make_server(upstream, email, sign, port=0):
+    """A ready-to-serve proxy on 127.0.0.1 (port 0 = any free port). Used by the service and by --test."""
+    if not email or not sign:
+        raise SystemExit("GA6_EMAIL and GA6_QUIZ_SIGN must be set")
+    return httpserver.ThreadingHTTPServer(("127.0.0.1", port), make_handler(upstream, email, sign))
+
+
+def main():
+    srv = make_server(os.environ.get("GA6_UPSTREAM", UPSTREAM_DEFAULT), os.environ.get("GA6_EMAIL", ""),
+                      os.environ.get("GA6_QUIZ_SIGN", ""), int(os.environ.get("GA6_PROXY_PORT", "8765")))
+    for k in ("GA6_EMAIL", "GA6_QUIZ_SIGN"):
+        os.environ.pop(k, None)                       # child processes (none expected) never inherit them
+    sys.stderr.write(f"ga6-keyproxy on 127.0.0.1:{srv.server_port}\n")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+</details>
+
+<details><summary><code>src/ga6-secrets</code> (click to expand)</summary>
+
+```bash
+#!/bin/bash
+# Store the GA6 secrets:  sudo ga6-secrets
+# Asks for your chart link (hidden) and the report repo. The email and token go ONLY to the root-only key-proxy file
+# /etc/tds-ga6/keyproxy.env; /opt/ga6/.env (readable by the watcher and its agent) keeps just GH_REPO.
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "Run with sudo: sudo ga6-secrets"; exit 1; }
+CUR=$(grep -s '^GH_REPO=' /opt/ga6/.env | cut -d= -f2- || true)
+read -rsp "Paste your GA6 chart link (hidden; Enter keeps the stored one): " LINK; echo
+read -rp  "GitHub report repo, user/repo [${CUR:-none}]: " REPO; REPO=${REPO:-$CUR}
+umask 077
+install -d -m 700 -o root -g root /etc/tds-ga6
+if [ -n "$LINK" ]; then
+  python3 -I - "$LINK" > /etc/tds-ga6/keyproxy.env.new <<'PY'
+import sys, urllib.parse
+q = urllib.parse.parse_qs(urllib.parse.urlsplit(sys.argv[1].strip()).query)
+e, s = (q.get("email") or [""])[0], (q.get("quizSign") or [""])[0]
+if not e or not s or "\n" in e + s:
+    sys.exit("That link has no email/quizSign in it. Copy the chart link from the GA6 page.")
+print(f"GA6_EMAIL={e}\nGA6_QUIZ_SIGN={s}")
+PY
+  mv /etc/tds-ga6/keyproxy.env.new /etc/tds-ga6/keyproxy.env
+  chown root:root /etc/tds-ga6/keyproxy.env; chmod 600 /etc/tds-ga6/keyproxy.env
+fi
+[ -f /etc/tds-ga6/keyproxy.env ] || { echo "No secrets stored yet: run again and paste the chart link."; exit 1; }
+if [ -n "$REPO" ]; then
+  printf 'GH_REPO=%s\n' "$REPO" > /opt/ga6/.env.new
+  grep -sE '^(AGENT_CMD|MCP_CONFIG)=' /opt/ga6/.env >> /opt/ga6/.env.new || true   # keep optional settings, drop secrets
+  mv /opt/ga6/.env.new /opt/ga6/.env; chown ga6:ga6 /opt/ga6/.env; chmod 600 /opt/ga6/.env
+fi
+systemctl restart tds-ga6-keyproxy
+sleep 1
+if sudo -u ga6 curl -fsS --max-time 5 http://127.0.0.1:8765/__keyproxy_health__ >/dev/null; then
+  echo "Stored. The key proxy holds your email and token; the watcher and the agent only see placeholders."
+else
+  echo "Stored, but the key proxy is not answering: sudo systemctl status tds-ga6-keyproxy"; exit 1
+fi
+```
+
+</details>
+
+<details><summary><code>src/tds-ga6-keyproxy.service</code> (click to expand)</summary>
+
+```ini
+[Unit]
+Description=TDS GA6 key proxy (holds the exam email and token; the watcher and the agent only see placeholders)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ga6key
+EnvironmentFile=/etc/tds-ga6/keyproxy.env
+Environment=GA6_PROXY_PORT=8765 PYTHONUNBUFFERED=1
+# Only user ga6 (the watcher and its agent) may connect to the proxy; P2's sandbox and others are refused.
+ExecStartPre=+/bin/sh -c 'command -v iptables >/dev/null || exit 0; iptables -C OUTPUT -o lo -p tcp --dport 8765 -m owner ! --uid-owner ga6 -j REJECT 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport 8765 -m owner ! --uid-owner ga6 -j REJECT'
+ExecStart=/usr/bin/python3 -I /usr/local/lib/tds-ga6/keyproxy.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=150M
+[Install]
+WantedBy=multi-user.target
+```
 
 </details>
 
@@ -643,15 +968,16 @@ DONE
 
 <details><summary><code>src/tds-ga6-watcher.service</code> (click to expand)</summary>
 
-~~~~ini
+```ini
 [Unit]
 Description=TDS GA6 night-chart watcher (headless Chromium + Claude Code)
-After=network-online.target
-Wants=network-online.target
+After=network-online.target tds-ga6-keyproxy.service
+Wants=network-online.target tds-ga6-keyproxy.service
 [Service]
 User=ga6
 WorkingDirectory=/opt/ga6
 Environment=HOME=/home/ga6 TZ=Asia/Kolkata PYTHONUNBUFFERED=1 GA6_RUNS=/home/ga6/tds-ga6-runs MCP_CONFIG=/opt/ga6/mcp.json
+Environment=GA6_KEYPROXY=http://127.0.0.1:8765
 Environment=NOTIFY_FILE=/var/lib/tds-notify/ga6.log
 Environment=PATH=/opt/node22/bin:/home/ga6/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 /opt/ga6/watcher.py
@@ -664,36 +990,45 @@ MemoryMax=1300M
 TasksMax=400
 [Install]
 WantedBy=multi-user.target
-~~~~
+```
 
 </details>
 
 <details><summary><code>src/mock_chart.html</code> (click to expand)</summary>
 
-~~~~html
+```html
 <!doctype html><meta charset="utf-8"><title>Mock revenue chart</title>
-<h1>Daily revenue (USD)</h1><p>Assignment ID: MOCK-0001. Hover a bar to see the date code and exact revenue.</p>
-<canvas id="c" width="760" height="320"></canvas><div id="tip" role="status">&nbsp;</div>
+<h1>Daily revenue (USD)</h1>
+<p>Assignment ID: MOCK-0001. Signed in as <b>__EMAIL__</b>. Hover a bar to see the date code and exact revenue.</p>
+<canvas id="c" width="760" height="320"></canvas><div id="tip" role="status">Loading data&hellip;</div>
 <script>
-const d=__DATA__,c=document.getElementById('c'),g=c.getContext('2d');
-d.forEach(([k,v],i)=>{const h=v/60000*290;g.fillStyle='#36c';g.fillRect(i*62+10,300-h,44,h);g.fillStyle='#000';g.fillText(k,i*62+22,314)});
-c.onmousemove=e=>{const x=e.offsetX-10,i=Math.floor(x/62);if(d[i]&&x%62<44)document.getElementById('tip').textContent=d[i][0]+': $'+d[i][1].toLocaleString('en-US')};
+// Like a real exam page: the email and token are embedded, and the data is loaded live with them.
+const EMAIL = "__EMAIL__", SIGN = "__SIGN__";
+fetch("__ORIGIN__/mockdata?" + new URLSearchParams({email: EMAIL, quizSign: SIGN}))
+  .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+  .then(d => {
+    const c = document.getElementById("c"), g = c.getContext("2d"), tip = document.getElementById("tip");
+    d.forEach(([k, v], i) => { const h = v / 60000 * 290; g.fillStyle = "#36c"; g.fillRect(i * 62 + 10, 300 - h, 44, h);
+                               g.fillStyle = "#000"; g.fillText(k, i * 62 + 22, 314); });
+    tip.innerHTML = "&nbsp;";
+    c.onmousemove = e => { const x = e.offsetX - 10, i = Math.floor(x / 62);
+      if (d[i] && x % 62 < 44) tip.textContent = d[i][0] + ": $" + d[i][1].toLocaleString("en-US"); };
+  })
+  .catch(e => { document.getElementById("tip").textContent = "Could not load the data: " + e.message; });
 </script>
-~~~~
+```
 
 </details>
 
 <details><summary><code>src/env.example</code> (click to expand)</summary>
 
-~~~~ini
-# Copy to /opt/ga6/.env on the server (sudo -u ga6 nano /opt/ga6/.env), then: sudo chmod 600 /opt/ga6/.env
-# Never commit the real file or paste it into a chat.
-EMAIL=ROLL_NUMBER@ds.study.iitm.ac.in
-QUIZ_SIGN=the-quizSign-value-from-your-chart-link
+```bash
+# /opt/ga6/.env: readable by the watcher (and so by its AI agent). NO secrets here.
+# Your exam email and token are stored by:  sudo ga6-secrets   (root-only, used only by the key proxy)
 GH_REPO=your-github-user/tds-ga6-chart
 # Optional: another agent CLI instead of Claude Code (see the guide, Part 4). {prompt} must be its own word.
-# AGENT_CMD=gemini --approval-mode yolo -p {prompt}
-~~~~
+# AGENT_CMD=codex exec --skip-git-repo-check --sandbox workspace-write {prompt}
+```
 
 </details>
 
@@ -709,7 +1044,8 @@ with a deploy key that can write to that repo only, POSTs the commit permalink t
 deadline every 15 s, submits each new valid report at once and retries with the grader's feedback until full marks,
 the window closes or time runs out. Run it as its own Linux user under systemd, forward alerts to my Telegram Saved
 Messages through the existing Project 2 bot without giving it the bot's secrets, include a mock-chart test, and keep
-every secret typed by me on the box.
+every secret typed by me on the box. Keep the email and quizSign out of the watcher and the agent: a small local
+proxy (its own user, root-only secrets file) adds them to requests and replaces them with placeholders in replies.
 ```
 
 - **Tool / model used:** Claude (desktop app, Opus 5.5) and Claude Code; connectors: AWS MCP, the desktop bridge;

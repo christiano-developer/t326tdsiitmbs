@@ -28,7 +28,8 @@ at a commit, not a branch. Do not publish sign-in links, tokens or student email
 
 ## Inputs / given data
 
-Per user: the chart link (carries your email and sign-in token; it goes only into `/opt/ga6/.env` on the server) and
+Per user: the chart link (carries your email and sign-in token; on the server it goes only into the key proxy's
+root-only file via `sudo ga6-secrets`, so the watcher and its AI never hold it) and
 the chart itself.
 
 ## Final answer

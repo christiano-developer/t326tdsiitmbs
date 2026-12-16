@@ -69,6 +69,31 @@ runs on any Ubuntu 22.04/24.04 machine. Recipes and caveats: the guide's
 [Part 4](https://christiano-developer.github.io/t326tdsiitmbs/agent-box/#part-4-other-clouds-and-other-agents).
 Only Claude Code on AWS has been tested.
 
+## Keeping the token away from the AI (16 Dec)
+
+**Why:** the chart link carries the email and `quizSign`, and the agent (Claude Code + a browser, running as `ga6`)
+used to get that link and could read `/opt/ga6/.env`. The token only reaches this one question, but a page that
+tricked the agent could have sent it elsewhere.
+
+**Fix (the student's idea: hand the agent a function, not the key):** `keyproxy.py`, a small local proxy on
+127.0.0.1:8765, is the only process holding the email and token.
+
+| Piece | Holds the token? | How |
+|---|---|---|
+| `tds-ga6-keyproxy` (user `ga6key`, code root-owned in `/usr/local/lib/tds-ga6/`) | **yes** | reads `/etc/tds-ga6/keyproxy.env` (root, 600) via systemd |
+| watcher (user `ga6`) | no | sends `__GA6_EMAIL__` / `__GA6_SIGN__`; the proxy swaps the real values in |
+| agent + its browser | no | opens `http://127.0.0.1:8765/questionData?email=__GA6_EMAIL__&quizSign=__GA6_SIGN__…`; replies come back with the real values replaced by placeholders and exam-site links pointing at the proxy, so the page's own scripts keep working |
+| anything else on the box (P2 sandbox, root) | no | an iptables rule lets only user `ga6` connect to port 8765 |
+
+Also: the agent's file tools are denied `/opt/ga6`, `~/.ssh` (the deploy key), `~/.claude`, `/proc`, `/etc/tds-ga6`
+and the proxy's code (`--disallowedTools "Read(//path/**),Edit(//path/**)…"`). The mock chart now behaves like the
+hard case: the email and token are embedded in the page and its data loads live with them, so `--test` proves the
+proxy path and ends with a leak check.
+
+If the real chart builds exam-site addresses in an unusual way the proxy can't rewrite, the agent fails to load it and
+the watcher alerts on Telegram. Falling back to the signed link would mean the AI holds the token again, so that's a
+manual choice: unset `GA6_KEYPROXY` in the service and put `EMAIL` / `QUIZ_SIGN` back in `/opt/ga6/.env`.
+
 ## Tools, connectors and plugins used
 
 | What | Used for | Notes |
@@ -83,11 +108,13 @@ Only Claude Code on AWS has been tested.
 | Claude in Chrome (extension) | the first, laptop version only | retired with it |
 
 Secrets (`EMAIL`, `QUIZ_SIGN`, the Claude and GitHub logins) were typed by the student on the box, never through a
-chat.
+chat. Since 16 Dec the email and token sit only in the key proxy's root-only file (`sudo ga6-secrets`).
 
 ## Gotchas hit
 
 - A function named `http` in `watcher.py` shadowed `import http.server`; caught in a dry run.
+- Claude Code deny rules: `Write(path)` is ignored ("only Edit(path) rules are"); `Edit(path)` covers all edit tools.
+- The first proxy health check after `setup.sh` raced the restart; checking a second later was fine.
 - The mock chart is served on `127.0.0.1` rather than as a `file://` page, which browsers and MCPs treat differently.
 - Ubuntu 24.04's Node 18 is too old for Playwright (needs 20+): `setup.sh` installs Node 22 into `/opt/node22` from
   the official tarball, checking its SHA-256.
@@ -103,4 +130,11 @@ chat.
   **12/12 exact** in about 20 s; alert forwarded to Telegram; P2 bot still active.
 - Window logic: stand-ins for agent, git and exam server covering early submit, retries with feedback, moved deadline,
   window closing and a page-read deadline.
+- Key proxy (16 Dec), on the box: `setup.sh` moved the email and token out of `/opt/ga6/.env` into
+  `/etc/tds-ga6/keyproxy.env` (root, 600); status check through the proxy OK; publish OK; **real Claude agent on the
+  token-protected mock chart 12/12, leak check clean**; a search of every run folder, `/opt/ga6` and `~/.claude` for
+  the real token and email found 0 matches; user `agent` and root are refused by the proxy; Claude Code refused
+  `Read` on `~/.ssh` and `/proc/self/environ` and allowed it in the run folder.
+- Locally: a stand-in agent through the proxy 12/12, leak check clean; a planted token was caught (test failed);
+  the upstream received the real values on GET and POST, including `/` and `+` in the token.
 - Real chart and real submit: not yet.
