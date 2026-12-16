@@ -1,6 +1,7 @@
 """TDS Project 2 agent: a Telegram userbot that answers the course bot while the student sleeps.
 
-- Listens (push, real time) to messages from COURSE_BOT.
+- Listens (push, real time) to messages from COURSE_BOT, but acts only on tasks addressed to the agent (first line
+  starts with "Agent") and follow-ups to its own answers; everything else is logged and left to you.
 - For each message: LLM decides -> optional sandbox runs (nsjail via sudo wrapper) -> reply.
 - Sends /games every GAMES_POLL_MIN minutes; only re-thinks when the list changed.
 - Alerts + remote control in your Telegram "Saved Messages":
@@ -8,7 +9,7 @@
 - Can publish files to ONE GitHub repo through a root-only helper (tds-publish); never sees its key.
 - Forwards lines other local jobs append to NOTIFY_DIR/*.log (e.g. the GA6 chart watcher) to Saved Messages only.
 """
-import asyncio, collections, hashlib, json, os, time, traceback
+import asyncio, collections, hashlib, json, os, re, time, traceback
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -25,6 +26,9 @@ LOG_PATH = os.environ.get("LOG_PATH", "/opt/agent/logs/events.jsonl")
 GAMES_POLL_MIN = float(os.environ.get("GAMES_POLL_MIN", "15"))
 MAX_STEPS = int(os.environ.get("MAX_STEPS", "8"))
 MIN_CONF = float(os.environ.get("AUTO_REPLY_MIN_CONF", "0.5"))
+# Act only on tasks addressed to the agent ("Agent test …", "Agent, are you awake? …") and the bot's follow-ups to the
+# agent's own answers. Games, scores and anything your own taps trigger are logged and left to you.
+AGENT_TASK_RE = re.compile(os.environ.get("AGENT_TASK_PATTERN", r"^\s*agent\b"), re.I)
 HOLD_SECONDS = int(os.environ.get("LOW_CONF_HOLD_SECONDS", "120"))
 MAX_SENDS_PER_HOUR = int(os.environ.get("MAX_SENDS_PER_HOUR", "40"))
 NOTIFY_DIR = Path(os.environ.get("NOTIFY_DIR", "/var/lib/tds-notify"))
@@ -35,6 +39,7 @@ state = {"paused": False, "skip": set(), "games_hash": None, "games_sent_at": 0.
          "sends": [], "started": time.time(), "handled": 0, "last": None}
 bot_lock = asyncio.Lock()   # one task at a time, in arrival order
 history = collections.deque(maxlen=8)   # recent bot/agent messages, given to the LLM as context
+own_answers = collections.deque(maxlen=20)   # (message id, time, task ids) of answers the agent sent
 
 
 def now_ist():
@@ -65,7 +70,8 @@ async def send_to_bot(text, reply_to=None):
         return False
     state["sends"].append(now)
     await asyncio.sleep(1.5)   # human-ish pace
-    await client.send_message(COURSE_BOT, text, reply_to=reply_to)   # bot wants answers as replies
+    sent = await client.send_message(COURSE_BOT, text, reply_to=reply_to)   # bot wants answers as replies
+    own_answers.append((sent.id, time.time(), set(re.findall(r"/\w+\s+([\w-]{6,})", text))))
     history.append(("ME (agent, as the student)", text))
     return True
 
@@ -157,14 +163,29 @@ async def handle_task(msg_id, text, context=None):
     await alert(f"Gave up after {MAX_STEPS} steps [{tid}]:\n{text[:1500]}")
 
 
+def addressed_to_agent(event, text):
+    """A task for the agent (first line starts with "Agent"), or the bot's follow-up to an answer the agent sent."""
+    if AGENT_TASK_RE.search(text.strip().split("\n")[0]):
+        return True
+    reply_to = getattr(event.message, "reply_to_msg_id", None)
+    recent = [a for a in own_answers if time.time() - a[1] < 3600]
+    if reply_to and any(reply_to == a[0] for a in recent):
+        return True
+    return any(tid in text for a in recent for tid in a[2])
+
+
 @client.on(events.NewMessage(incoming=True, from_users=COURSE_BOT))
 async def on_bot_message(event):
     text = event.raw_text or ""
     if not text.strip():
         return
     history.append(("COURSE BOT", text))
+    games_reply = time.time() - state["games_sent_at"] < 60       # answer to your !games: you asked for it
+    if not games_reply and not addressed_to_agent(event, text):
+        log({"event": "skipped_not_agent_task", "id": f"m{event.id}", "first_line": text.strip().split("\n")[0][:80]})
+        return
     # replies to our periodic /games: only think when the list actually changed
-    if time.time() - state["games_sent_at"] < 60:
+    if games_reply:
         h = hashlib.sha256(text.encode()).hexdigest()
         if h == state["games_hash"]:
             log({"event": "games_unchanged"})
