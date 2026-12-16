@@ -315,18 +315,39 @@ then run `sudo ga6-watcher --test`. **Only 12/12 means that combination works.**
 |---|---|---|---|---|
 | **Claude Code** | **tested, default** | done by `setup.sh` | `/opt/ga6/mcp.json` (done) | leave unset |
 | Gemini CLI | untested; its free Google sign-in ended 18 Jun 2026, needs a paid API key | `sudo -iu ga6 env PATH=/opt/node22/bin:$PATH npm i -g --prefix ~/.local @google/gemini-cli` | `~/.gemini/settings.json` → `"mcpServers": {"playwright": {…same command/args as mcp.json…, "trust": true}}` | `gemini --approval-mode yolo -p {prompt}` |
-| OpenAI Codex CLI | untested; see note | `… npm i -g --prefix ~/.local @openai/codex` | `~/.codex/config.toml` → `[mcp_servers.playwright]` with `command` / `args` from mcp.json | `codex exec --skip-git-repo-check --sandbox workspace-write {prompt}` |
+| **OpenAI Codex CLI** (works on a free ChatGPT account) | **tested 16 Dec: mock chart 12/12, leak check clean** | **npm** (see below; the standalone binary lacks a helper Codex needs for tools) + `apt install bubblewrap` | `~/.codex/config.toml` → `[mcp_servers.playwright]` with `command` / `args` from mcp.json | `codex exec --skip-git-repo-check --approve-for-me {prompt}` |
 | Others (OpenCode, Goose…) | untested | per their docs | their MCP config | their non-interactive command |
 
 Notes:
 
 - **Gemini CLI** can only auto-approve tools from the command line (`--approval-mode yolo`); `"trust": true` on the
   server also skips its confirmation prompts.
-- **Codex CLI** has had versions where MCP tool calls in `codex exec` were cancelled because nobody was there to
-  approve them. If `--test` shows that, update Codex or check its docs for MCP approval in non-interactive mode.
+- **Codex CLI, step by step** (tested with Codex 0.178 on the ARM box):
+  ```bash
+  sudo apt-get install -y bubblewrap
+  sudo -u ga6 env HOME=/home/ga6 PATH=/opt/node22/bin:/usr/bin:/bin npm i -g --prefix /home/ga6/.local @openai/codex
+  sudo -u ga6 tee /home/ga6/.codex/config.toml >/dev/null <<'EOF'
+  [mcp_servers.playwright]
+  command = "/opt/node22/bin/node"
+  args = ["/opt/ga6/node_modules/@playwright/mcp/cli.js", "--headless", "--isolated", "--browser", "chromium",
+          "--viewport-size", "1400x900", "--output-dir", "/home/ga6/tds-ga6-runs/playwright"]
+  EOF
+  sudo -iu ga6 /home/ga6/.local/bin/codex login --device-auth     # open the link on any device, enter the code
+  echo 'AGENT_CMD=codex exec --skip-git-repo-check --approve-for-me {prompt}' | sudo -u ga6 tee -a /opt/ga6/.env
+  sudo ga6-watcher --test                                          # → LEAK CHECK: clean, TEST PASSED: 12/12
+  sudo systemctl restart tds-ga6-watcher
+  ```
+  Gotchas we hit: install with **npm** (the standalone download has no `codex-code-mode-host`, so every tool call
+  fails); `--approve-for-me` lets browser actions run unattended (older versions cancelled them) and can't be
+  combined with `--sandbox`; without `bubblewrap` Codex warns about its sandbox. On the mock it read the chart's live
+  data response in about 40 s (~12k tokens).
+- **Codex has a shell** (sandboxed: it can only write in the run folder and its commands have no network), and
+  Claude's deny rules don't apply to it, so it can *read* what user `ga6` can, including GA6's GitHub deploy key
+  (which can only push to your report repo). Your exam token stays safe either way: only the key proxy has it.
 - Whatever the agent, the watcher keeps doing the publishing, scrubbing and submitting, so a weaker model can only
   score lower, not leak your token.
-- Logins: Gemini and Codex sign in with their own accounts or API keys (`sudo -iu ga6 gemini` / `codex login`).
+- Logins: Gemini and Codex sign in with their own accounts or API keys, as user `ga6` (`sudo -iu ga6 gemini` /
+  `sudo -iu ga6 /home/ga6/.local/bin/codex login --device-auth`).
 
 **P2 agent:** it needs no agent at all, only a model: Claude Code, a Gemini API key or Codex CLI, alone or as fallbacks
 (`LLM_ORDER` in `/etc/tds-agent/agent.env`); see [3.3](#33-ai-login-claude-gemini-or-codex).
