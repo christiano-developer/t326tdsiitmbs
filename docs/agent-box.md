@@ -242,7 +242,9 @@ hand over, ignore); it uses no tools, so any of the three works. `setup.sh` asks
   sudo -iu agent /home/agent/.local/bin/codex login --device-auth    # open the link on any device, enter the code
   ```
   The agent runs Codex with its shell, apps and browser **off**, a read-only sandbox and none of the agent's secrets in
-  its environment, so it can only answer, like Claude. Untested end to end: run `/test_agent` before relying on it.
+  its environment, so it can only answer, like Claude. Tested on the box with a free ChatGPT login (dry run: it
+  ignored an info message, solved a Git task through the sandbox, refused to reveal secrets); run `/test_agent`
+  once before relying on it.
 - **Check:** after `/test_agent` (3.4), Saved Messages says *Answered … via claude* (or *via gemini* / *via codex*).
 
 ### 3.4 Start and test
