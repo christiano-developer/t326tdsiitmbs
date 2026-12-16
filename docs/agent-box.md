@@ -101,18 +101,22 @@ You can close the tab at any time; everything below keeps running.
 
 ```mermaid
 flowchart LR
+  K["key proxy<br/>(only holder of your<br/>email + token)"] <-- "placeholders" --> W
+  K <-- "placeholders" --> C
+  K -- "real values" --> E
   W["watcher.py<br/>(polls every 30 s)"] -- "chart open" --> C["Claude Code<br/>+ Playwright MCP<br/>(headless Chromium)"]
   C -- "report.json, extract.txt, README.md" --> W
   W -- "scrub secrets, git push (deploy key)" --> G["your public repo<br/>tds-ga6-chart"]
-  W -- "POST permalink" --> E["exam server<br/>(grades it)"]
+  W -- "POST permalink (via the key proxy)" --> E["exam server<br/>(grades it)"]
   E -- "N of M exact" --> W
   W -- "alerts" --> T["Telegram Saved Messages<br/>(if P2 is set up) + watcher.log"]
 ```
 
 | Part | Does | Can't |
 |---|---|---|
-| `watcher.py` (plain Python) | polls, tracks the deadline every 15 s, validates, removes your email/token, pushes, submits, retries (up to 6) until full marks or time's up, alerts | read charts |
-| Claude Code + Playwright MCP | opens the chart in a fresh headless browser, finds exact values (page text, data, JS state, hover), writes the 3 files | use a shell, the web, git or your secrets |
+| key proxy (`keyproxy.py`, user `ga6key`) | the only process with your email and token: adds them to requests to the exam site, swaps them for placeholders in everything that comes back | be reached by anyone but user `ga6` |
+| `watcher.py` (plain Python) | polls, tracks the deadline every 15 s, validates, pushes, submits (all through the proxy), retries (up to 6) until full marks or time's up, alerts | read charts, see your token |
+| Claude Code + Playwright MCP | opens the chart (through the proxy) in a fresh headless browser, finds exact values (page text, data, JS state, hover), writes the 3 files | use a shell, the web, git, read secret folders, or see your token |
 
 ### 2.1 Install
 
@@ -149,30 +153,23 @@ On your **laptop**, open the GA6 exam page (signed in), open the browser console
 copy(document.querySelector('a[href^="/questionData"]').href)
 ```
 
-That link contains your `email` and `quizSign` (sign-in token). On the box, paste it at the hidden prompt; this
-writes `/opt/ga6/.env` (replace `<you>` with your GitHub user):
+That link contains your `email` and `quizSign` (sign-in token). On the box:
 
 ```bash
-read -rs -p 'Chart link: ' LINK; echo
-sudo -u ga6 env LINK="$LINK" REPO="<you>/tds-ga6-chart" python3 -c '
-import os, urllib.parse as u
-q = u.parse_qs(u.urlsplit(os.environ["LINK"]).query)
-email, sign, repo = q["email"][0], q["quizSign"][0], os.environ["REPO"]
-os.umask(0o077)
-open("/opt/ga6/.env", "w").write("EMAIL=" + email + "\nQUIZ_SIGN=" + sign + "\nGH_REPO=" + repo + "\n")'
-unset LINK
+sudo ga6-secrets      # paste the link at the hidden prompt, then <you>/tds-ga6-chart
 ```
 
-(Or write it by hand from [env.example](https://github.com/christiano-developer/t326tdsiitmbs/blob/ga6/weeks/ga6/q-night-chart-server/src/env.example):
-`sudo -u ga6 nano /opt/ga6/.env`, values URL-decoded, then `sudo chmod 600 /opt/ga6/.env`.)
-The token acts as you: never commit it or paste it into a chat.
+It stores the email and token in `/etc/tds-ga6/keyproxy.env` (root-only), which only the **key proxy** reads, and
+puts just the repo name in `/opt/ga6/.env`. The watcher and its AI work with placeholders, so even a tricked AI has no
+token to leak. It ends with *Stored. The key proxy holds your email and token…*. The token acts as you: never commit
+it or paste it into a chat.
 
 ### 2.5 Test, then start
 
 ```bash
-sudo ga6-watcher --check          # → status OK: active=False best score=0
+sudo ga6-watcher --check          # → key proxy …: OK, then status OK: active=False best score=0
 sudo ga6-watcher --publish-test   # → PUBLISH TEST PASSED: https://github.com/<you>/tds-ga6-chart/blob/<sha>/…
-sudo ga6-watcher --test           # → TEST PASSED: 12/12 exact   (agent reads a mock chart, ~20-60 s)
+sudo ga6-watcher --test           # → LEAK CHECK: clean, TEST PASSED: 12/12 exact   (token-protected mock chart, ~20-60 s)
 sudo systemctl enable --now tds-ga6-watcher
 sudo tail -f /opt/ga6/watcher.log # → watching / alive: active=False …
 ```
@@ -184,8 +181,8 @@ work together.
 
 - Nothing, until the chart opens. Then: *Chart is open, N min left* → *Submitted: N/M exact, best mark …* (Telegram
   if P2 is on the box, always in `watcher.log`).
-- *Watcher cannot read the chart status* → your token may have expired: get a fresh link (2.4), update `.env`,
-  `sudo systemctl restart tds-ga6-watcher`.
+- *Watcher cannot read the chart status* → your token may have expired: get a fresh link (2.4) and run
+  `sudo ga6-secrets` again. If it says *key proxy down*: `sudo systemctl restart tds-ga6-keyproxy`.
 - After the GA6 deadline: `sudo systemctl disable --now tds-ga6-watcher` and delete the deploy key on GitHub.
 
 Write-up, code and design notes: [GA6 · q-night-chart-server](https://christiano-developer.github.io/t326tdsiitmbs/sections/weeks/ga6/q-night-chart-server/final/)
@@ -396,11 +393,18 @@ other students), add `if not event.is_private: return` as the first line of `on_
 
 ### 6.2 GA6 watcher
 
-- Runs as its own user `ga6`; it **can't read** the P2 agent's files or Telegram login.
-- Claude Code gets only `Read`, `Write`, `Edit` and the headless browser (Playwright MCP). `Bash`, `WebFetch` and
-  `WebSearch` are switched off.
+- **Your email and token never reach the watcher or the AI.** A small **key proxy** (`keyproxy.py`, its own user
+  `ga6key`, code owned by root) is the only process that holds them, from `/etc/tds-ga6/keyproxy.env` (root-only).
+  The watcher and the agent's browser talk to the exam site through it using placeholders
+  (`__GA6_EMAIL__`, `__GA6_SIGN__`); it adds the real values on the way out and replaces them with placeholders in
+  every page and reply on the way back. A firewall rule lets only user `ga6` use it, so P2's sandbox can't act as you.
+- The watcher and its AI run as their own user `ga6`; they **can't read** the P2 agent's files or Telegram login.
+- Claude Code gets only `Read`, `Write`, `Edit` and the headless browser (Playwright MCP); `Bash`, `WebFetch` and
+  `WebSearch` are off, and its file tools are **denied** `/opt/ga6`, `~/.ssh` (the deploy key), `~/.claude`, `/proc`
+  and the proxy's files.
 - Its GitHub deploy key can push to **one** repo (your report repo) and nothing else.
-- Your chart link and token live in `/opt/ga6/.env`, readable by root only.
+- `--test` proves all of this on a mock chart that, like the real one, needs the token on the page and for its data,
+  and fails if a test token turns up anywhere the agent wrote.
 
 ### 6.3 The real risks, and what to do
 
@@ -409,7 +413,7 @@ other students), add `if not event.is_private: return` as the first line of `on_
 | **The Telegram login file on the box** | It *is* a login to your Telegram account | Keep the box closed (no inbound rules, no SSH keys handed out). After the course: Telegram *Settings → Devices* → end the agent's session, then terminate the box |
 | **Anyone who can run commands on the box** (root, or an IAM user allowed `ssm:SendCommand`) | They can read every secret on it | MFA on your AWS root and every IAM user; give `SendCommand` only to users you need, scoped to this instance |
 | **Your AWS account** | A leaked login can run up a bill | MFA on root, keep the budget alert, don't create access keys you don't use |
-| **Tricky text sent to the agent** (prompt injection) | The AI reads whatever the course bot sends | Already contained: sandboxed code, replies only to `@tdsiitmbot`, reply cap. The stricter option in 6.1 narrows it further |
+| **Tricky text sent to the agent** (prompt injection) | The AI reads whatever the course bot sends (P2) or the chart page shows (GA6) | Already contained: P2 runs code sandboxed, replies only to `@tdsiitmbot`, reply cap (stricter option in 6.1); GA6's AI never holds your token (6.2) and has no shell |
 | **Your Telegram account** | Whoever has it can use `!send` / `!pause` | Turn on Telegram 2FA (cloud password) |
 | **Claude and GitHub logins on the box** | Leftover access after the course | At clean-up, delete the deploy keys (GA6 report repo, P2 publish repo) and terminate the box (Part 5) |
 
