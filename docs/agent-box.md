@@ -9,7 +9,7 @@ with Claude Code** and runs two unattended agents on it:
 | [2. GA6 chart watcher](#part-2-ga6-the-chart-without-a-csv) | notices the GA6 chart window, reads the chart, publishes and submits | ~15 min |
 | [3. P2 Telegram agent](#part-3-project-2-telegram-agent) | answers `@tdsiitmbot` for you, runs code in a sandbox, can publish to GitHub | ~30 min |
 | [4. Other clouds, other agents](#part-4-other-clouds-and-other-agents) | the same on Google Cloud, Azure, a home server…; Gemini CLI, Codex… | reference |
-| [5. Run, cost, clean up](#part-5-run-cost-clean-up) | daily commands, ~$13.5/month, teardown | reference |
+| [5. Run, cost, clean up](#part-5-run-cost-clean-up) | daily commands, ~$5.5/month (credits usually cover it), teardown | reference |
 | [6. Security](#part-6-security-what-each-agent-can-see-and-do) | what each agent reads and can send, the real risks, quick checks | **read before running** |
 
 Do Part 1, then Part 2 and/or Part 3 in any order. Doing both? Set up P2 first (or rerun the GA6 `setup.sh`
@@ -40,10 +40,11 @@ account you use for the course.
 AWS console → **IAM → Roles → Create role** → *AWS service* → **EC2** → attach **`AmazonSSMManagedInstanceCore`** →
 name it **`tds-agent-ec2-role`**.
 
-### 1.2 A budget alert
+### 1.2 A budget alert (optional safety net)
 
-**Billing → Budgets → Create budget** → *Cost budget*, monthly, **$25**, email alerts at 80 % (actual) and 100 %
-(forecast). The box costs about $13.5 a month, so an alert means something is wrong.
+**Billing → Budgets → Create budget** → *Cost budget*, monthly, e.g. **$25**, email alerts at 80 % (actual) and 100 %
+(forecast). A budget **spends nothing**: it only emails you if the bill grows past what you expect. The box costs
+about $5.5 a month (see [Part 5](#part-5-run-cost-clean-up)), so an alert means something is wrong.
 
 ### 1.3 Launch the server
 
@@ -334,8 +335,19 @@ Notes:
 | Restart one | `sudo systemctl restart tds-ga6-watcher` / `tds-agent` |
 | Memory | `free -m` (both together use well under 1 GB while idle) |
 
-**Cost (Mumbai, 24/7):** t4g.small ≈ $8.2 + public IPv4 ≈ $3.65 + 20 GB disk ≈ $1.8 → **≈ $13.5 / month**. Claude
-usage comes from your subscription.
+**Cost (Mumbai, 24/7):**
+
+| Item | Billed? | ≈ per month |
+|---|---|---|
+| t4g.small server | **free**: AWS's t4g.small free trial gives 750 h/month (a whole month) until **31 Dec 2026** | $0 |
+| Public IPv4 address | yes, billed separately even though it comes with the instance ($0.005/h) | $3.65 |
+| 20 GB gp3 disk | yes | $1.7 |
+| **Total** | | **≈ $5.5** |
+
+New AWS accounts get $100-200 of free credits, which cover that; older accounts in their first 12 months also get 750
+free IPv4 hours a month. Check **Billing → Bills** at month-end. If AWS doesn't extend the t4g.small trial past
+31 Dec 2026, the server adds about $8/month (total ≈ $13.5). Claude usage comes from your subscription (or a Gemini API
+key for P2, see 3.3).
 
 **Clean up when done:** disable the services → delete the GitHub deploy keys (GA6 and, if used, P2 publish) → Telegram *Settings → Devices*, end the
 agent's session → **EC2 → Terminate** the instance → delete the security group, the budget and the IAM role.
