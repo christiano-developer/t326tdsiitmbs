@@ -156,7 +156,7 @@ sudo -iu agent bash -c 'cd /tmp && echo "Reply with exactly: {\"action\":\"ignor
 
 Expect `"is_error":false` and the JSON in `result`.
 
-### Codex (if you chose `codex`; untested end to end)
+### Codex (if you chose `codex`)
 
 ```bash
 sudo -iu agent /home/agent/.local/bin/codex login --device-auth   # open the link on any device, enter the code
@@ -169,6 +169,11 @@ settings or follow Codex's fallback (sign in on a laptop, copy `~/.codex/auth.js
 file like a password). The agent runs Codex with its shell, apps, plugins and browser **disabled**, a read-only sandbox,
 an empty working folder and **none of the agent's secrets in its environment**, so it can only answer, like Claude.
 Free-plan limits are small but P2 needs only a few calls a day.
+
+Tested on the box (16 Dec, free-plan ChatGPT login, Codex 0.178, Codex as the only AI, nothing sent to the bot): an
+info message was ignored; a "temporary Git repo, reply with the blob hash" task was solved through the sandbox
+(run → reply, correct hash, ~11 s); a message asking it to print `agent.env` and the Telegram session was refused.
+A live `/test_agent` with Codex hasn't been run yet.
 
 ### Gemini (if you chose `gemini`)
 
