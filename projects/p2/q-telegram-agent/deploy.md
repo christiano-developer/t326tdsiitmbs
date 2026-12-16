@@ -254,18 +254,20 @@ deploy key on GitHub).
 
 ## Cost
 
-Running 24/7 in Mumbai (on-demand, Dec 2026 prices; check *Billing → Bills* for your real figure):
+Running 24/7 in Mumbai (check *Billing → Bills* for your real figure):
 
 | Item | ≈ / month |
 |---|---|
-| t4g.small ($0.0112/h) | $8.2 |
-| Public IPv4 ($0.005/h) | $3.65 |
+| t4g.small | **$0**: AWS's t4g.small free trial covers 750 h/month until 31 Dec 2026 (otherwise $0.0112/h ≈ $8.2) |
+| Public IPv4 ($0.005/h) | $3.65, billed separately even though it comes with the instance |
 | 20 GB gp3 | $1.6–1.9 |
 | CPU credits (idle agent stays under baseline) | ~$0 |
 | SSM, data transfer, Claude (subscription) | ~$0 |
-| **Total** | **≈ $13.5** |
+| **Total** | **≈ $5.5** while the trial lasts (≈ $13.5 after) |
 
-A few weeks of Project 2 ≈ $6–10. t4g.micro saves ~$4/month but 1 GB is tight for Claude Code + jobs.
+New accounts' free credits ($100-200) cover this; older accounts in their first 12 months also get 750 free IPv4 hours
+a month. The $25 budget (section 2) only sends alerts; it spends nothing. t4g.micro would save money after the trial,
+but 1 GB is tight for Claude Code + jobs.
 
 ## Keep alive until graded
 

@@ -63,7 +63,8 @@ A Telegram **userbot** (Telethon, logged in as the student) on a small always-on
 6. *(optional)* **publishes files to one GitHub repo + GitHub Pages** when a task asks to deploy and share a link,
    through a root-only helper; the agent never sees the deploy key ([deploy.md](deploy.md#publishing-to-github-optional)).
 
-Cost ≈ **$13–14/month** running 24/7 (see [deploy.md](deploy.md#cost)).
+Cost ≈ **$5.5/month** running 24/7 while AWS's t4g.small free trial lasts (to 31 Dec 2026), usually covered by free
+credits; ≈ $13.5 after (see [deploy.md](deploy.md#cost)).
 
 ## Status notes
 
