@@ -29,7 +29,7 @@ flowchart LR
 | Platform      | AWS EC2, **ap-south-1 (Mumbai)**, t4g.small (2 vCPU ARM, 2 GB) + 2 GB swap |
 | Public URL    | none (outbound only; access via **SSM Session Manager**, no SSH, no open ports) |
 | Repo / branch | this folder, `src/` |
-| Runtime       | Ubuntu 24.04 ARM64, Python 3.12 venv (Telethon, httpx), nsjail (built from source), Claude Code CLI |
+| Runtime       | Ubuntu 24.04 (Arm or x86), Python 3.12 venv (Telethon, httpx), nsjail (built from source), Claude Code CLI |
 | Required env  | `TG_API_ID`, `TG_API_HASH`, `COURSE_BOT` (+ optional `GEMINI_API_KEY`) — see [.env.example](.env.example) |
 
 ## Prerequisites
@@ -120,7 +120,9 @@ bash sandbox-selftest.sh
 | read-only system | `Read-only file system` + `WORK_WRITABLE` |
 | tools image | pandas version + `v18…` |
 
-Don't continue until all eight match.
+Each line prints `PASS` or `FAIL`; the script ends with `SELFTEST PASSED: 8/8` (exit 0) or `SELFTEST FAILED` (exit 1).
+Don't continue until all eight pass. Most failures say `Launching child process failed`: run `bash bootstrap.sh` again
+(it is safe to re-run and repairs the jail images), then the self-test.
 
 ## 5. Telegram credentials + login (you, on the box)
 
