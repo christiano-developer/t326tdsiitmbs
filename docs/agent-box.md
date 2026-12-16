@@ -53,8 +53,8 @@ about $5.5 a month (see [Part 5](#part-5-run-cost-clean-up)), so an alert means 
 | Setting | Value |
 |---|---|
 | Name | `tds-agent` (add tag `Project=tds-agent`) |
-| Image | **Ubuntu Server 24.04 LTS, 64-bit (Arm)** |
-| Type | **t4g.small** (2 vCPU, 2 GB) |
+| Image | **Ubuntu Server 24.04 LTS, 64-bit (Arm)** (or 64-bit (x86) with t3.small, see below) |
+| Type | **t4g.small** (2 vCPU, 2 GB); **t3.small** if t4g is unavailable |
 | Key pair | **Proceed without a key pair** |
 | Network | default VPC, auto-assign public IP **on** (needed to reach the internet) |
 | Security group | create one, then **delete the SSH rule**: no inbound rules at all |
@@ -63,6 +63,14 @@ about $5.5 a month (see [Part 5](#part-5-run-cost-clean-up)), so an alert means 
 | Advanced → Metadata | **V2 only (token required)** |
 
 Nothing can connect *to* this box from the internet; it only makes outbound calls.
+
+**If the launch fails:**
+
+| Error | Meaning | Fix |
+|---|---|---|
+| *Insufficient capacity* (`InsufficientInstanceCapacity`) | AWS has run out of that type in that zone for now (common for t4g in Mumbai) | try another subnet/zone, retry later, or use **t3.small** with the **64-bit (x86)** Ubuntu 24.04 image (same steps, tested on a fresh box; not in the t4g.small free trial, so a few dollars a month, usually covered by credits) |
+| *The specified instance type is not eligible for Free Tier* | accounts on AWS's free plan can only launch free-tier types | pick one of them: t4g.micro/small, t3.micro/small, c7i-flex.large, m7i-flex.large (Mumbai, Dec 2026) |
+| *not authorized to perform ec2:RunInstances / AuthorizeSecurityGroupIngress* | you're signed in as the restricted user made for an AI assistant (see the note in 1.5) | sign out and launch as yourself |
 
 ### 1.4 Open a shell on it
 
@@ -75,6 +83,11 @@ git clone https://github.com/christiano-developer/t326tdsiitmbs.git /root/tds
 ```
 
 You can close the tab at any time; everything below keeps running.
+
+??? tip "Session Manager says the instance isn't connected?"
+    Usually the IAM role was attached *after* launch: the box's SSM agent tried once without it and now waits a long
+    time before retrying. **Instance state → Reboot**, wait a minute, connect again. Still nothing? Check the role is
+    `tds-agent-ec2-role` and auto-assign public IP is on.
 
 ### 1.5 How Claude Code is used
 
@@ -89,6 +102,7 @@ You can close the tab at any time; everything below keeps running.
     connector** (sign in as that user, never as admin). The policy and steps are in the P2 deploy guide, section 1b:
     [deploy.md](https://github.com/christiano-developer/t326tdsiitmbs/blob/project-p2/projects/p2/q-telegram-agent/deploy.md#1b-restricted-iam-user-only-if-an-ai-agent-does-the-aws-work-for-you).
     It then deploys through *SSM Run Command*: no SSH, no inbound ports. You still type every secret yourself.
+    Do your own console clicks as yourself, not as that user: it is deliberately too narrow for the launch wizard.
 
 ---
 
@@ -203,7 +217,7 @@ cd /root/tds && git switch project-p2
 cd projects/p2/q-telegram-agent/src
 bash bootstrap.sh          # packages, users, nsjail + sandbox images, Claude Code for user `agent` (~10-15 min)
 bash install.sh            # agent → /opt/agent, firewall for sandbox jobs, systemd units
-bash sandbox-selftest.sh   # 8 checks; all must match the table in deploy.md §4
+bash sandbox-selftest.sh   # 8 checks; must end with SELFTEST PASSED: 8/8 (else exit 1: don't go on, see deploy.md §4)
 ```
 
 ### 3.2 Telegram API keys + login (you, on the box)
@@ -290,15 +304,16 @@ Replace Part 1 with any machine that has:
 
 | Where | Comparable machine | Your way in |
 |---|---|---|
-| AWS (tested) | t4g.small | Session Manager (Part 1) |
+| AWS (tested) | t4g.small (Arm) or t3.small (x86) | Session Manager (Part 1) |
 | Google Cloud | e2-small | browser SSH |
 | Azure | B2ats v2 / B1ms | Bastion or SSH |
 | DigitalOcean / Hetzner | 2 GB droplet / CAX11 | SSH |
 | Oracle Cloud | Ampere A1 (free tier) | SSH |
 | Home server (Raspberry Pi 4/5, Odroid…) | Ubuntu 24.04, 2 GB+ | SSH; keep it powered and online |
 
-Then follow Part 2 / Part 3 from "Install" unchanged. Only Ubuntu 24.04 on ARM (AWS t4g) has been tested; the P2
-sandbox builds nsjail from source and is the part most likely to need attention elsewhere.
+Then follow Part 2 / Part 3 from "Install" unchanged. Tested: Ubuntu 24.04 on Arm (AWS t4g.small, the live box) and on
+x86 (AWS t3.small, a fresh box following this guide on 16 Dec). The P2 sandbox builds nsjail from source and is the
+part most likely to need attention elsewhere: `sandbox-selftest.sh` tells you if it does.
 
 ### 4.2 Any agent (GA6 watcher)
 
