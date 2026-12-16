@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-time box preparation (Ubuntu 24.04 ARM64, run as root). Idempotent; ~10-15 min on a t4g.small.
+# One-time box preparation (Ubuntu 24.04, Arm or x86, run as root). Idempotent; ~10-15 min on a t4g.small.
 #   sudo bash bootstrap.sh
 # Then: sudo bash install.sh  (same folder), sudo /opt/agent/setup.sh, Claude login, start the service.
 set -eux
@@ -34,10 +34,16 @@ fi
 
 # --- read-only jail images ---
 # base: bash, coreutils, git, curl, jq, python3, sqlite3
+# Arm boxes use the ports mirror, x86 boxes the main archive.
+case "$(dpkg --print-architecture)" in
+  arm64|armhf) MIRROR=http://ports.ubuntu.com/ubuntu-ports ;;
+  *)           MIRROR=http://archive.ubuntu.com/ubuntu ;;
+esac
 if [ ! -d /srv/jails/base/usr ]; then
+  rm -rf /srv/jails/base   # leftovers from a failed run
   debootstrap --variant=minbase \
     --include=bash,coreutils,git,curl,ca-certificates,jq,python3,sqlite3,xz-utils,unzip \
-    noble /srv/jails/base http://ports.ubuntu.com/ubuntu-ports
+    noble /srv/jails/base "$MIRROR"
 fi
 # tools: base + pip/venv, numpy, pandas, requests, yaml, node/npm
 if [ ! -d /srv/jails/tools/usr ]; then
@@ -47,6 +53,9 @@ if [ ! -d /srv/jails/tools/usr ]; then
     python3-numpy python3-pandas python3-requests python3-yaml nodejs npm file bc;
     apt-get clean; rm -rf /var/lib/apt/lists/*'
 fi
+
+# mount point for each job's work folder (nsjail cannot create it inside a read-only image)
+for img in base tools; do mkdir -p /srv/jails/$img/work && chmod 711 /srv/jails/$img/work; done
 
 # --- Claude Code for the agent user (logged in later, interactively, by the student) ---
 [ -x /home/agent/.local/bin/claude ] || sudo -iu agent bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
