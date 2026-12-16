@@ -16,7 +16,7 @@ Do Part 1, then Part 2 and/or Part 3 in any order. Doing both? Set up P2 first (
 afterwards) so GA6's alerts reach your Telegram.
 
 **You need:** an AWS account · a Claude **Pro/Max** subscription (Claude Code signs in with it; **for P2 alone a free
-Gemini API key also works**, see [3.3](#33-claude-login-or-gemini-instead)) · a GitHub account · for P2, the Telegram
+Gemini API key or a free ChatGPT account (Codex) also works**, see [3.3](#33-ai-login-claude-gemini-or-codex)) · a GitHub account · for P2, the Telegram
 account you use for the course.
 
 **Ground rules (both agents):**
@@ -213,17 +213,18 @@ bash sandbox-selftest.sh   # 8 checks; all must match the table in deploy.md §4
 
 1. On your phone or laptop: <https://my.telegram.org> → log in (code arrives in the Telegram app) → **API development
    tools** → reuse or create the one app → note **api_id** and **api_hash**.
-2. On the box: `sudo /opt/agent/setup.sh` → api_id, api_hash, `@tdsiitmbot`, a Gemini API key (optional with Claude, needed without it: see 3.3), then your phone
+2. On the box: `sudo /opt/agent/setup.sh` → api_id, api_hash, `@tdsiitmbot`, a Gemini API key (optional with Claude, needed for Gemini), **which AI answers** (Enter = `claude,gemini`; see 3.3), then your phone
    number, the login code and your 2FA password. Ends with *Logged in as … Course bot found*.
 
-### 3.3 Claude login (or Gemini instead)
+### 3.3 AI login: Claude, Gemini or Codex
 
 ```bash
 sudo -iu agent /home/agent/.local/bin/claude     # sign in, then /exit
 ```
 
-**Gemini, as a fallback or instead of Claude.** The agent's AI only decides *what to do* (run code, reply, hand over,
-ignore); it uses no tools, so a plain Gemini API key works too.
+**No Claude Pro? Gemini or Codex instead (or as fallbacks).** The agent's AI only decides *what to do* (run code, reply,
+hand over, ignore); it uses no tools, so any of the three works. `setup.sh` asks the order; it's `LLM_ORDER` in
+`/etc/tds-agent/agent.env`, e.g. `claude,gemini` (default), `gemini`, `codex`, `codex,gemini`.
 
 - **Key:** free from <https://aistudio.google.com> → *Get API key*. Paste it at `setup.sh`'s Gemini prompt (or add
   `GEMINI_API_KEY=…` to `/etc/tds-agent/agent.env` later). It stays on the box like the other secrets.
@@ -238,7 +239,14 @@ ignore); it uses no tools, so a plain Gemini API key works too.
   calls, enough for P2's few messages a day. On the free tier Google may use prompts to improve its models. The
   default model is `gemini-3.1-flash-lite` (Google lists its shutdown as 7 May 2027); change it with
   `GEMINI_MODEL=…` in the same file.
-- **Check:** after `/test_agent` (3.4), Saved Messages says *Answered … via gemini* (or *via claude*).
+- **Codex** (a ChatGPT account; Free includes Codex, with small limits): pick `codex` in `setup.sh`, which installs the
+  Codex CLI for the agent user, then sign in from the browser terminal:
+  ```bash
+  sudo -iu agent /home/agent/.local/bin/codex login --device-auth    # open the link on any device, enter the code
+  ```
+  The agent runs Codex with its shell, apps and browser **off**, a read-only sandbox and none of the agent's secrets in
+  its environment, so it can only answer, like Claude. Untested end to end: run `/test_agent` before relying on it.
+- **Check:** after `/test_agent` (3.4), Saved Messages says *Answered … via claude* (or *via gemini* / *via codex*).
 
 ### 3.4 Start and test
 
@@ -321,8 +329,8 @@ Notes:
   score lower, not leak your token.
 - Logins: Gemini and Codex sign in with their own accounts or API keys (`sudo -iu ga6 gemini` / `codex login`).
 
-**P2 agent:** it needs no agent at all, only a model: Claude Code or a Gemini API key, as a fallback or on its own
-(`LLM_ORDER` and `GEMINI_API_KEY` in `/etc/tds-agent/agent.env`); see [3.3](#33-claude-login-or-gemini-instead).
+**P2 agent:** it needs no agent at all, only a model: Claude Code, a Gemini API key or Codex CLI, alone or as fallbacks
+(`LLM_ORDER` in `/etc/tds-agent/agent.env`); see [3.3](#33-ai-login-claude-gemini-or-codex).
 
 ---
 
