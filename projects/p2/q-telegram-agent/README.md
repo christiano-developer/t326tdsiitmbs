@@ -55,7 +55,8 @@ line; every run differs.
 A Telegram **userbot** (Telethon, logged in as the student) on a small always-on **AWS EC2** box that:
 
 1. receives every message from `@tdsiitmbot` instantly (MTProto push, no polling),
-2. asks **Claude** (Claude Code CLI, headless, tools disabled) what to do — `run` / `reply` / `publish` / `human` / `ignore`,
+2. asks an AI what to do (**Claude Code** headless with tools disabled by default; **Gemini API** or **Codex CLI** also
+   supported, set in `LLM_ORDER`) — `run` / `reply` / `publish` / `human` / `ignore`,
 3. runs any code in an **nsjail sandbox** (no secrets, no network unless asked, metadata blocked, time/memory caps),
 4. replies to the task message in the exact format the task asks for,
 5. alerts the student in Telegram **Saved Messages** for anything it can't do (group games, webcam) and

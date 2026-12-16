@@ -1,5 +1,5 @@
-"""LLM decision step. Claude Code (headless, tools disabled) first, Gemini as fallback.
-The model only *decides*; it never executes anything itself."""
+"""LLM decision step. Providers, tried in LLM_ORDER: Claude Code (headless, tools disabled), Gemini API,
+Codex CLI (headless, shell and other tools disabled). The model only *decides*; it never executes anything itself."""
 import asyncio, json, os, re
 
 import httpx
@@ -153,7 +153,39 @@ async def ask_gemini(prompt, timeout=90):
         return r.json()["choices"][0]["message"]["content"]
 
 
-PROVIDERS = {"claude": ask_claude, "gemini": ask_gemini}
+# Codex gets only what it needs from the environment: no Telegram or Gemini secrets.
+CODEX_DISABLE = ["shell_tool", "apps", "plugins", "browser_use", "computer_use", "image_generation", "in_app_browser"]
+
+
+async def ask_codex(prompt, timeout=150):
+    codex = os.environ.get("CODEX_BIN", os.path.expanduser("~/.local/bin/codex"))
+    if not os.path.exists(codex):
+        raise RuntimeError("codex CLI not installed")
+    args = [codex, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--color", "never",
+            "-C", "/tmp/codex-empty"]
+    for feature in CODEX_DISABLE:
+        args += ["--disable", feature]
+    if os.environ.get("CODEX_MODEL"):
+        args += ["--model", os.environ["CODEX_MODEL"]]
+    args.append("-")                                   # prompt comes on stdin
+    os.makedirs("/tmp/codex-empty", exist_ok=True)
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ") if k in os.environ}
+    full = (SYSTEM + "\n\nYou have no tools here: do not try to run commands, read or edit files. "
+            "Answer with the JSON object only.\n\n" + prompt)
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE, cwd="/tmp/codex-empty", env=env)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(full.encode()), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise RuntimeError("codex timed out")
+    if proc.returncode != 0:
+        raise RuntimeError(f"codex exit {proc.returncode}: {err.decode()[-300:]}")
+    return out.decode()                                 # codex exec prints only the final message on stdout
+
+
+PROVIDERS = {"claude": ask_claude, "gemini": ask_gemini, "codex": ask_codex}
 
 
 async def decide(transcript, log):

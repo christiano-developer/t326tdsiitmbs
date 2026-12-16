@@ -36,7 +36,8 @@ flowchart LR
 
 - [ ] AWS account with an admin login (console), MFA on.
 - [ ] The Telegram account you use for the course, on your phone.
-- [ ] A Claude subscription (Pro/Max) for Claude Code — or a Gemini API key and `LLM_ORDER=gemini`.
+- [ ] An AI for the agent's decisions: a Claude subscription (Pro/Max) for Claude Code, **or** a free Gemini API key,
+  **or** a ChatGPT account (Free works) for Codex CLI. `setup.sh` asks which, and in what order.
 - [ ] Optional: AWS CLI v2 (`aws --version`) if you prefer commands over the console.
 
 ---
@@ -130,14 +131,16 @@ Don't continue until all eight match.
    ```bash
    sudo /opt/agent/setup.sh
    ```
-   Asks: api_id, api_hash (hidden), course bot (`@tdsiitmbot`), optional Gemini key (hidden; Enter skips),
+   Asks: api_id, api_hash (hidden), course bot (`@tdsiitmbot`), a Gemini key (hidden; Enter skips), which AI answers and in what order (`claude` / `gemini` / `codex`, Enter = `claude,gemini`; Codex is installed if you pick it),
    then your phone `+91…`, the Telegram login code, and your 2FA password if set.
    Ends with `Logged in as … Course bot found: @tdsiitmbot`.
    (To redo only the login later: `sudo /opt/agent/login.sh`.)
 3. Don't paste api_hash or codes into any chat. The session file `/home/agent/tds.session` **is** your logged-in
    account: never copy it off the box.
 
-## 6. Claude login (you, on the box)
+## 6. AI login (you, on the box)
+
+### Claude (if you chose `claude`)
 
 ```bash
 sudo -iu agent /home/agent/.local/bin/claude     # full path: ~ would expand to *your* home
@@ -152,6 +155,24 @@ sudo -iu agent bash -c 'cd /tmp && echo "Reply with exactly: {\"action\":\"ignor
 ```
 
 Expect `"is_error":false` and the JSON in `result`.
+
+### Codex (if you chose `codex`; untested end to end)
+
+```bash
+sudo -iu agent /home/agent/.local/bin/codex login --device-auth   # open the link on any device, enter the code
+sudo -iu agent bash -c 'cd /tmp && echo "Reply with exactly: {\"action\":\"ignore\",\"why\":\"test\"}" \
+  | /home/agent/.local/bin/codex exec --skip-git-repo-check --sandbox read-only --disable shell_tool -'
+```
+
+Expect the JSON on the last line. If device login is refused, enable device-code sign-in in ChatGPT's security
+settings or follow Codex's fallback (sign in on a laptop, copy `~/.codex/auth.json` to `/home/agent/.codex/`; treat that
+file like a password). The agent runs Codex with its shell, apps, plugins and browser **disabled**, a read-only sandbox,
+an empty working folder and **none of the agent's secrets in its environment**, so it can only answer, like Claude.
+Free-plan limits are small but P2 needs only a few calls a day.
+
+### Gemini (if you chose `gemini`)
+
+Nothing to log in: the key from `setup.sh` is enough. Free keys come from <https://aistudio.google.com>.
 
 ## 7. Start and test
 
@@ -187,6 +208,7 @@ crash/reboot.
 | Change settings | edit `/etc/tds-agent/agent.env` → `sudo systemctl restart tds-agent` |
 | Update code | copy new `agent.py`/`brain.py` → `sudo install -o agent -g agent -m 640 agent.py brain.py /opt/agent/` → restart |
 | Add a Gemini fallback | put `GEMINI_API_KEY=` in agent.env → restart |
+| Change which AI answers | `LLM_ORDER=claude,gemini` (any order of `claude`, `gemini`, `codex`) in agent.env → restart |
 
 Behaviour worth knowing:
 
