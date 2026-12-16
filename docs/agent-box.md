@@ -392,8 +392,8 @@ Read this before you run either agent on your own accounts.
 
 | Message | Picked up? |
 |---|---|
-| From `@tdsiitmbot`, in your private chat with it | **Yes**: it decides, maybe runs code, replies |
-| From `@tdsiitmbot`, posted in a group you're in (e.g. your P2 group) | **Yes** |
+| A task from `@tdsiitmbot` **addressed to the agent**: first line starts with "Agent" (*Agent test…*, *Agent, are you awake?…*), and the bot's follow-ups to the agent's own answers | **Yes**: it decides, maybe runs code, replies |
+| Any other `@tdsiitmbot` message: games, scores, results, and everything your own taps in the bot trigger | **No**: logged and left to you (so it never answers a game you're playing yourself) |
 | Your own messages in **Saved Messages** that start with `!` (`!status`, `!pause`, `!send …`) | **Yes**: these are your controls |
 | A peer's DM to you, other people in a group, channels, any other chat | **No**: ignored, never answered |
 
