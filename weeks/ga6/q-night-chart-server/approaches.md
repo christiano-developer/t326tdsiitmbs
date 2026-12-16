@@ -137,4 +137,8 @@ chat. Since 16 Dec the email and token sit only in the key proxy's root-only fil
   `Read` on `~/.ssh` and `/proc/self/environ` and allowed it in the run folder.
 - Locally: a stand-in agent through the proxy 12/12, leak check clean; a planted token was caught (test failed);
   the upstream received the real values on GET and POST, including `/` and `+` in the token.
+- Codex as the agent (16 Dec, free-plan ChatGPT login, Codex 0.178 via npm, `AGENT_CMD=codex exec
+  --skip-git-repo-check --approve-for-me {prompt}`): token-protected mock **12/12, leak check clean**, ~40 s, 9 browser
+  calls, none cancelled. First tries failed: the standalone binary lacks `codex-code-mode-host` (every tool call
+  errors); `--approve-for-me` can't be combined with `--sandbox`. The live watcher stays on Claude Code.
 - Real chart and real submit: not yet.
