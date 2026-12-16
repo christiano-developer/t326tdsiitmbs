@@ -1,8 +1,19 @@
 <!doctype html><meta charset="utf-8"><title>Mock revenue chart</title>
-<h1>Daily revenue (USD)</h1><p>Assignment ID: MOCK-0001. Hover a bar to see the date code and exact revenue.</p>
-<canvas id="c" width="760" height="320"></canvas><div id="tip" role="status">&nbsp;</div>
+<h1>Daily revenue (USD)</h1>
+<p>Assignment ID: MOCK-0001. Signed in as <b>__EMAIL__</b>. Hover a bar to see the date code and exact revenue.</p>
+<canvas id="c" width="760" height="320"></canvas><div id="tip" role="status">Loading data&hellip;</div>
 <script>
-const d=__DATA__,c=document.getElementById('c'),g=c.getContext('2d');
-d.forEach(([k,v],i)=>{const h=v/60000*290;g.fillStyle='#36c';g.fillRect(i*62+10,300-h,44,h);g.fillStyle='#000';g.fillText(k,i*62+22,314)});
-c.onmousemove=e=>{const x=e.offsetX-10,i=Math.floor(x/62);if(d[i]&&x%62<44)document.getElementById('tip').textContent=d[i][0]+': $'+d[i][1].toLocaleString('en-US')};
+// Like a real exam page: the email and token are embedded, and the data is loaded live with them.
+const EMAIL = "__EMAIL__", SIGN = "__SIGN__";
+fetch("__ORIGIN__/mockdata?" + new URLSearchParams({email: EMAIL, quizSign: SIGN}))
+  .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+  .then(d => {
+    const c = document.getElementById("c"), g = c.getContext("2d"), tip = document.getElementById("tip");
+    d.forEach(([k, v], i) => { const h = v / 60000 * 290; g.fillStyle = "#36c"; g.fillRect(i * 62 + 10, 300 - h, 44, h);
+                               g.fillStyle = "#000"; g.fillText(k, i * 62 + 22, 314); });
+    tip.innerHTML = "&nbsp;";
+    c.onmousemove = e => { const x = e.offsetX - 10, i = Math.floor(x / 62);
+      if (d[i] && x % 62 < 44) tip.textContent = d[i][0] + ": $" + d[i][1].toLocaleString("en-US"); };
+  })
+  .catch(e => { document.getElementById("tip").textContent = "Could not load the data: " + e.message; });
 </script>

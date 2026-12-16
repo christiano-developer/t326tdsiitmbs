@@ -2,7 +2,8 @@
 """GA6 chart watcher: poll every 30 s; when the chart opens run an agent CLI, publish, submit.
 
   python watcher.py --check          one status request, then exit
-  python watcher.py --test           run the agent on a local mock chart (publishes nothing)
+  python watcher.py --test           run the agent on a local, token-protected mock chart through the key proxy
+                                     (publishes nothing) and check that the token never reached the agent
   python watcher.py --publish-test   push a dummy report to the GitHub repo (submits nothing)
   python watcher.py                  watch forever (what systemd runs)
 
@@ -10,6 +11,10 @@ While it runs, create test.now or publish-test.now next to this file to run thos
 
 During a window: the deadline is re-read every 15 s; any new valid report.json is submitted at once (best score
 counts), then the agent keeps improving; attempts repeat until full marks, the window closes, or time runs out.
+
+Key proxy (GA6_KEYPROXY=http://127.0.0.1:8765): the email and quiz token live only in keyproxy.py's process (its own
+user, root-only secrets file). The watcher and the agent use the placeholders __GA6_EMAIL__ / __GA6_SIGN__ and talk to
+the exam site through the proxy, which swaps the real values in on the way out and back out of everything returned.
 """
 import functools, hashlib, html, json, os, re, shlex, shutil, signal, subprocess, sys, threading, time, urllib.parse, urllib.request
 from http import server as httpserver
@@ -31,6 +36,11 @@ NO_DEADLINE = 1200   # agent time per attempt when no deadline is known
 MAX_ATTEMPTS = 6
 MIN_RUN = 60         # do not start an attempt with less agent time than this
 FILES = ("report.json", "README.md", "extract.txt", "deadline.txt")
+KEYPROXY = os.environ.get("GA6_KEYPROXY", "").rstrip("/")   # e.g. http://127.0.0.1:8765; empty = direct (old) mode
+PH_EMAIL, PH_SIGN = "__GA6_EMAIL__", "__GA6_SIGN__"
+# Files and folders the agent's file tools may never touch (secrets, keys, this code, other processes).
+AGENT_DENY = ["//opt/ga6/**", "//home/ga6/.ssh/**", "//home/ga6/.claude/**", "//home/ga6/.claude.json",
+              "//etc/tds-ga6/**", "//proc/**", "//usr/local/lib/tds-ga6/**", "//var/lib/tds-notify/**"]
 
 
 def log(msg):
@@ -55,18 +65,33 @@ def config():
             if "=" in line and not line.startswith("#"):
                 k, v = line.split("=", 1)
                 env[k.strip()] = v.strip()
+    if KEYPROXY:  # the real values live only in the key proxy; this process never holds them
+        env["EMAIL"], env["QUIZ_SIGN"] = PH_EMAIL, PH_SIGN
     return env
+
+
+def api():
+    """Where exam requests go: the local key proxy if configured, else the exam site directly."""
+    return KEYPROXY or BASE
+
+
+def keyproxy_ok():
+    try:
+        with urllib.request.urlopen(KEYPROXY + "/__keyproxy_health__", timeout=5) as r:
+            return r.status == 200
+    except Exception:
+        return False
 
 
 def http(path, cfg, body=None):
     path = PATHS.get(path, path)
     headers = {"User-Agent": "Mozilla/5.0 (ga6-watcher)", "Accept": "application/json"}
     if body is None:
-        url = f"{BASE}{path}?" + urllib.parse.urlencode(
+        url = f"{api()}{path}?" + urllib.parse.urlencode(
             {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "questionId": QID})
         data = None
     else:
-        url, data = BASE + path, json.dumps(body).encode()
+        url, data = api() + path, json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=30) as r:
@@ -154,7 +179,8 @@ def agent_command(prompt, cfg):
     mcp = os.environ.get("MCP_CONFIG") or cfg.get("MCP_CONFIG") or str(HERE / "mcp.json")
     return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--strict-mcp-config",
             "--mcp-config", mcp, "--allowedTools", "Read,Write,Edit,mcp__playwright",
-            "--disallowedTools", "Bash,WebFetch,WebSearch,Task,NotebookEdit"]
+            "--disallowedTools", ",".join(["Bash", "WebFetch", "WebSearch", "Task", "NotebookEdit"] +
+                                          [f"{t}({p})" for p in AGENT_DENY for t in ("Read", "Edit")])]  # Edit covers all edit tools
 
 
 def start_agent(work, chart_url, budget, feedback=""):
@@ -233,6 +259,7 @@ def try_report(work):
 def scrub(text, cfg):
     """Remove sign-in links, tokens and identifiers before anything goes public."""
     text = re.sub(r"https?://exam\.sanand\.workers\.dev\S*", "<chart-url>", text)
+    text = re.sub(r"https?://(127\.0\.0\.1|localhost):\d+\S*", "<chart-url>", text)
     for secret in (cfg["QUIZ_SIGN"], cfg["EMAIL"], cfg["EMAIL"].split("@")[0]):
         for form in (secret, urllib.parse.quote(secret, safe="")):
             text = text.replace(form, "<redacted>")
@@ -270,7 +297,7 @@ def publish(work, cfg, report=None):
 def handle_window(cfg, status):
     check_question("window opened")
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    chart = f"{BASE}{PATHS['chart']}?" + urllib.parse.urlencode(
+    chart = f"{api()}{PATHS['chart']}?" + urllib.parse.urlencode(
         {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "questionId": QID})
     st = {"deadline": status.get("deadline"), "active": True, "score": float(status.get("score") or 0),
           "page_deadline": None}
@@ -379,26 +406,81 @@ def publish_test(cfg):
     return 1
 
 
+TEST_EMAIL, TEST_SIGN = "mock.student4242@example.org", "MockSign-7f3a9c2e5b1d4e6f"
+
+
+def load_keyproxy():
+    """The root-owned copy the service runs (the agent cannot edit it), else the one next to this file."""
+    for d in ("/usr/local/lib/tds-ga6", str(HERE)):
+        if Path(d, "keyproxy.py").exists():
+            sys.path.insert(0, d)
+            import keyproxy
+            return keyproxy
+    raise RuntimeError("keyproxy.py not found")
+
+
 def self_test():
-    """Full agent run against a local canvas chart (served on 127.0.0.1) whose values show only on hover."""
+    """Full agent run against a local canvas chart (values only on hover) that, like the real one, needs the email and
+    token on the page and on its data request. The agent reaches it only through the key proxy, holding placeholders;
+    afterwards every file it produced is searched for the test token and email."""
     work = RUNS / f"test-{datetime.now():%Y%m%d-%H%M%S}"
     work.mkdir(parents=True)
     truth = {f"D{i:02d}": 10000 + (i * 7919) % 48611 for i in range(1, 13)}
-    page = work / MOCK_PAGE
-    page.write_text((HERE / "mock_chart.html").read_text().replace("__DATA__", json.dumps(list(truth.items()))))
-    handler = functools.partial(httpserver.SimpleHTTPRequestHandler, directory=str(work))
-    server = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    log("running the agent on the mock chart (a few minutes)...")
-    run_agent(work, f"http://127.0.0.1:{server.server_port}/{MOCK_PAGE}", 600)
-    server.shutdown()
+    tpl = (HERE / "mock_chart.html").read_text()
+
+    class Upstream(httpserver.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            q = dict(urllib.parse.parse_qsl(u.query))
+            ok = q.get("email") == TEST_EMAIL and q.get("quizSign") == TEST_SIGN
+            if u.path == PATHS["chart"] and ok:
+                origin = f"http://127.0.0.1:{self.server.server_port}"
+                body, ctype = (tpl.replace("__EMAIL__", TEST_EMAIL).replace("__SIGN__", TEST_SIGN)
+                               .replace("__ORIGIN__", origin)), "text/html; charset=utf-8"
+            elif u.path == "/mockdata" and ok:
+                body, ctype = json.dumps(list(truth.items())), "application/json"
+            else:
+                self.send_response(403 if u.path in (PATHS["chart"], "/mockdata") else 404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+    upstream = httpserver.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    proxy = load_keyproxy().make_server(f"http://127.0.0.1:{upstream.server_port}", TEST_EMAIL, TEST_SIGN)
+    for srv in (upstream, proxy):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    chart = f"http://127.0.0.1:{proxy.server_port}{PATHS['chart']}?" + urllib.parse.urlencode(
+        {"email": PH_EMAIL, "quizSign": PH_SIGN, "questionId": QID})
+    log("running the agent on the token-protected mock chart via the key proxy (a few minutes)...")
+    started = time.time()
+    run_agent(work, chart, 600)
+    upstream.shutdown()
+    proxy.shutdown()
+
+    secrets = {TEST_SIGN, TEST_EMAIL, TEST_EMAIL.split("@")[0]}
+    secrets |= {urllib.parse.quote(x, safe="") for x in secrets}
+    leaks = []
+    for root in (work, RUNS / "playwright"):
+        for f in root.rglob("*") if root.exists() else []:
+            if f.is_file() and f.stat().st_mtime >= started - 5:
+                data = f.read_bytes()
+                leaks += [f"{f.name}" for x in secrets if x.encode() in data]
+    log("LEAK CHECK: " + ("clean (the test token and email never reached the agent)" if not leaks
+                          else "FAILED, found in: " + ", ".join(sorted(set(leaks)))))
     got = (try_report(work) or {}).get("values")
     if not got:
         log(f"TEST FAILED: no valid report.json. See {work / 'agent.log'}")
         return 1
     right = sum(got.get(k) == v for k, v in truth.items())
-    log(f"TEST {'PASSED' if right == len(truth) else 'FAILED'}: {right}/{len(truth)} exact. Log: {work / 'agent.log'}")
-    return 0 if right == len(truth) else 1
+    passed = right == len(truth) and not leaks
+    log(f"TEST {'PASSED' if passed else 'FAILED'}: {right}/{len(truth)} exact. Log: {work / 'agent.log'}")
+    return 0 if passed else 1
 
 
 def main():
@@ -410,12 +492,18 @@ def main():
     if "--publish-test" in sys.argv:
         return publish_test(cfg)
     if "--check" in sys.argv:
+        if KEYPROXY:
+            log(f"key proxy {KEYPROXY}: " + ("OK" if keyproxy_ok() else "NOT REACHABLE (sudo systemctl status tds-ga6-keyproxy)"))
+        else:
+            log("key proxy: off (direct mode: EMAIL and QUIZ_SIGN are read from .env)")
         check_question("check")
         log(f"question text: {len(QUESTION['text'])} chars, endpoints {PATHS}")
         s = http("status", cfg)
         log(f"status OK: active={s.get('active')} best score={s.get('score')}")
         return 0
-    log("watching")
+    log("watching" + (" through the key proxy" if KEYPROXY else " (direct mode, no key proxy)"))
+    if KEYPROXY and not keyproxy_ok():
+        notify("GA6 key proxy is not reachable; the watcher will keep retrying. Check tds-ga6-keyproxy.")
     check_question("start")
     handled, beat, errors = False, 0, 0
     while True:
@@ -447,7 +535,8 @@ def main():
             if errors in (6, 60):  # maybe the page moved the endpoint: re-read it
                 check_question("status keeps failing")
             if errors == 10:
-                notify("Watcher cannot read the chart status. Check watcher.log.")
+                notify("Watcher cannot read the chart status" + (" (key proxy down?)" if KEYPROXY and not keyproxy_ok()
+                                                                else "") + ". Check watcher.log.")
         time.sleep(POLL)
 
 

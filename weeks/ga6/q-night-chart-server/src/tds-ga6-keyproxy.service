@@ -1,0 +1,20 @@
+[Unit]
+Description=TDS GA6 key proxy (holds the exam email and token; the watcher and the agent only see placeholders)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ga6key
+EnvironmentFile=/etc/tds-ga6/keyproxy.env
+Environment=GA6_PROXY_PORT=8765 PYTHONUNBUFFERED=1
+# Only user ga6 (the watcher and its agent) may connect to the proxy; P2's sandbox and others are refused.
+ExecStartPre=+/bin/sh -c 'command -v iptables >/dev/null || exit 0; iptables -C OUTPUT -o lo -p tcp --dport 8765 -m owner ! --uid-owner ga6 -j REJECT 2>/dev/null || iptables -I OUTPUT -o lo -p tcp --dport 8765 -m owner ! --uid-owner ga6 -j REJECT'
+ExecStart=/usr/bin/python3 -I /usr/local/lib/tds-ga6/keyproxy.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=150M
+[Install]
+WantedBy=multi-user.target

@@ -1,11 +1,12 @@
 [Unit]
 Description=TDS GA6 night-chart watcher (headless Chromium + Claude Code)
-After=network-online.target
-Wants=network-online.target
+After=network-online.target tds-ga6-keyproxy.service
+Wants=network-online.target tds-ga6-keyproxy.service
 [Service]
 User=ga6
 WorkingDirectory=/opt/ga6
 Environment=HOME=/home/ga6 TZ=Asia/Kolkata PYTHONUNBUFFERED=1 GA6_RUNS=/home/ga6/tds-ga6-runs MCP_CONFIG=/opt/ga6/mcp.json
+Environment=GA6_KEYPROXY=http://127.0.0.1:8765
 Environment=NOTIFY_FILE=/var/lib/tds-notify/ga6.log
 Environment=PATH=/opt/node22/bin:/home/ga6/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 /opt/ga6/watcher.py
