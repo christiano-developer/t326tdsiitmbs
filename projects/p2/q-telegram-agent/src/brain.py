@@ -170,8 +170,9 @@ async def ask_codex(prompt, timeout=150):
     args.append("-")                                   # prompt comes on stdin
     os.makedirs("/tmp/codex-empty", exist_ok=True)
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "TZ") if k in os.environ}
-    full = (SYSTEM + "\n\nYou have no tools here: do not try to run commands, read or edit files. "
-            "Answer with the JSON object only.\n\n" + prompt)
+    full = (SYSTEM + "\n\nYour own tools (shell, files, browser) are switched off here, so do not try to use them. "
+            "That does not limit what you can decide: to run code, choose the \"run\" action and it runs in the "
+            "sandbox for you; to publish, choose \"publish\". Answer with the JSON object only.\n\n" + prompt)
     proc = await asyncio.create_subprocess_exec(
         *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, cwd="/tmp/codex-empty", env=env)
