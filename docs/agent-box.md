@@ -68,7 +68,7 @@ Nothing can connect *to* this box from the internet; it only makes outbound call
 
 | Error | Meaning | Fix |
 |---|---|---|
-| *Insufficient capacity* (`InsufficientInstanceCapacity`) | AWS has run out of that type in that zone for now (common for t4g in Mumbai) | try another subnet/zone, retry later, or use **t3.small** with the **64-bit (x86)** Ubuntu 24.04 image (same steps, tested on a fresh box; not in the t4g.small free trial, so a few dollars a month, usually covered by credits) |
+| *Insufficient capacity* (`InsufficientInstanceCapacity`) | AWS has run out of that type in that zone for now (common for t4g in Mumbai) | try another subnet/zone, retry later, or use **t3.small** with the **64-bit (x86)** Ubuntu 24.04 image (same steps, tested on a fresh box: GA6 mock 12/12, P2 sandbox 8/8 and dry run OK; not in the t4g.small free trial, so a few dollars a month, usually covered by credits) |
 | *The specified instance type is not eligible for Free Tier* | accounts on AWS's free plan can only launch free-tier types | pick one of them: t4g.micro/small, t3.micro/small, c7i-flex.large, m7i-flex.large (Mumbai, Dec 2026) |
 | *not authorized to perform ec2:RunInstances / AuthorizeSecurityGroupIngress* | you're signed in as the restricted user made for an AI assistant (see the note in 1.5) | sign out and launch as yourself |
 
@@ -312,7 +312,8 @@ Replace Part 1 with any machine that has:
 | Home server (Raspberry Pi 4/5, Odroid…) | Ubuntu 24.04, 2 GB+ | SSH; keep it powered and online |
 
 Then follow Part 2 / Part 3 from "Install" unchanged. Tested: Ubuntu 24.04 on Arm (AWS t4g.small, the live box) and on
-x86 (AWS t3.small, a fresh box following this guide on 16 Dec). The P2 sandbox builds nsjail from source and is the
+x86 (AWS t3.small, a fresh box following this guide on 16 Dec: GA6 `--test` 12/12 with a clean leak check, P2 sandbox
+self-test 8/8, P2 AI dry run ignored an info message and an injection and answered a git task correctly). The P2 sandbox builds nsjail from source and is the
 part most likely to need attention elsewhere: `sandbox-selftest.sh` tells you if it does.
 
 ### 4.2 Any agent (GA6 watcher)
