@@ -213,6 +213,7 @@ crash/reboot.
 | Change settings | edit `/etc/tds-agent/agent.env` → `sudo systemctl restart tds-agent` |
 | Update code | copy new `agent.py`/`brain.py` → `sudo install -o agent -g agent -m 640 agent.py brain.py /opt/agent/` → restart |
 | Add a Gemini fallback | put `GEMINI_API_KEY=` in agent.env → restart |
+| Change which bot messages it acts on | default: only tasks whose first line starts with "Agent" (e.g. *Agent, are you awake?*) plus the bot's follow-ups to its own answers; set `AGENT_TASK_PATTERN=<regex>` in agent.env → restart |
 | Change which AI answers | `LLM_ORDER=claude,gemini` (any order of `claude`, `gemini`, `codex`) in agent.env → restart |
 
 Behaviour worth knowing:
