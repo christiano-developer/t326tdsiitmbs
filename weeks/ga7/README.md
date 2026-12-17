@@ -16,6 +16,9 @@ at deploy time.
 | [q-cvss-score-server](q-cvss-score-server/) | 1 | no | solved | `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N 3.1 Low` |
 | [q-git-secret-review-server](q-git-secret-review-server/) | 1 | no | solved | `<40-character commit SHA> signing_key revoke` |
 | [q-mcp-tool-review-server](q-mcp-tool-review-server/) | 1 | no | solved | `<tool name> <new parameter> <64-character sha256>` |
+| q-juice-shop-flags-server | 1 | no | solved | no write-up in this repo |
+
+Saved score: 11 / 11 (2026-12-17).
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
