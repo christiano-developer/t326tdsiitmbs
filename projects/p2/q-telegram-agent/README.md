@@ -63,7 +63,7 @@ A Telegram **userbot** (Telethon, logged in as the student) on a small always-on
 3. runs any code in an **nsjail sandbox** (no secrets, no network unless asked, metadata blocked, time/memory caps),
 4. replies to the task message in the exact format the task asks for,
 5. alerts the student in Telegram **Saved Messages** for anything it can't do (negotiating with teammates, webcam) and
-   accepts remote commands there (`!status`, `!pause`, `!resume`, `!skip <id>`, `!send <text>`, `!games`, `!team`).
+   accepts remote commands there (`!status`, `!pause`, `!resume`, `!skip <id>`, `!send <text>`, `!games`, `!team`, `!do <plain words>`).
 6. *(optional)* **publishes files to one GitHub repo + GitHub Pages** when a task asks to deploy and share a link,
    through a root-only helper; the agent never sees the deploy key ([deploy.md](deploy.md#publishing-to-github-optional)).
 

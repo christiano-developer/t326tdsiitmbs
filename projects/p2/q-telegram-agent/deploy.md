@@ -209,6 +209,7 @@ crash/reboot.
 | Pause / resume answering | `!pause` / `!resume` |
 | Cancel a low-confidence answer (held 120 s) | `!skip m<id>` (id is in the alert) |
 | Send something to the bot as you | `!send /games` |
+| Tell it in plain words (posts in the P2 group or to the bot; the AI writes it) | `!do say hi to the group` |
 | Ask the bot for the game list now | `!games` |
 | See / re-pick / pin the P2 team group | `!team` / `!team auto` / `!team <chat id>` |
 | Read what it did | `sudo tail -n 50 /opt/agent/logs/events.jsonl` |
