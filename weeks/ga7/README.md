@@ -13,6 +13,7 @@ at deploy time.
 | [q-telegram-bot-server](q-telegram-bot-server/) | 1 | no | solved | `https://t.me/tds_<tag>_bot` |
 | [q-fix-idor-api-server](q-fix-idor-api-server/) | 1 | yes | solved | `https://<word>-notes.<your-subdomain>.workers.dev` |
 | [q-jwt-triage-server](q-jwt-triage-server/) | 1 | no | solved | `expired valid wrong_issuer not_yet_valid not_yet_valid valid wrong_audience missing_exp` |
+| [q-cvss-score-server](q-cvss-score-server/) | 1 | no | solved | `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N 3.1 Low` |
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
