@@ -7,6 +7,7 @@ at deploy time.
 | Question | Marks | Deploy | Status | Answer |
 |----------|-------|--------|--------|--------|
 | [q-diamond-price-mean](q-diamond-price-mean/) | 1 | no | solved | `3682` |
+| [q-cf-worker-deploy-server](q-cf-worker-deploy-server/) | 1 | yes | solved | `https://<word>-api.<your-subdomain>.workers.dev` |
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
