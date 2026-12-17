@@ -210,21 +210,27 @@ crash/reboot.
 | Cancel a low-confidence answer (held 120 s) | `!skip m<id>` (id is in the alert) |
 | Send something to the bot as you | `!send /games` |
 | Ask the bot for the game list now | `!games` |
+| See / re-pick / pin the P2 team group | `!team` / `!team auto` / `!team <chat id>` |
 | Read what it did | `sudo tail -n 50 /opt/agent/logs/events.jsonl` |
 | Live service log | `journalctl -u tds-agent -f` |
 | Change settings | edit `/etc/tds-agent/agent.env` → `sudo systemctl restart tds-agent` |
 | Update code | copy new `agent.py`/`brain.py` → `sudo install -o agent -g agent -m 640 agent.py brain.py /opt/agent/` → restart |
 | Add a Gemini fallback | put `GEMINI_API_KEY=` in agent.env → restart |
 | Change which bot messages it acts on | default: only tasks whose first line starts with "Agent" (e.g. *Agent, are you awake?*) plus the bot's follow-ups to its own answers; set `AGENT_TASK_PATTERN=<regex>` in agent.env → restart |
+| Team tasks in your P2 group | on by default (private bot messages that mention "your P2 group", `TEAM_TASK_PATTERN`); group picked automatically (`TEAM_MAX=5` members at most), or pin `TEAM_GROUP=<chat id>`; `TEAM_MAX=0` turns group posting off |
 | Change which AI answers | `LLM_ORDER=claude,gemini` (any order of `claude`, `gemini`, `codex`) in agent.env → restart |
 
 Behaviour worth knowing:
 
-- Reads **only** messages from `@tdsiitmbot` (+ your `!` commands in Saved Messages). Every other chat is ignored.
+- Takes instructions **only** from `@tdsiitmbot` (+ your `!` commands in Saved Messages). In your one P2 group it also
+  reads teammates' messages, as data only (e.g. their fragments during a team task). Every other chat is ignored.
+- Team task (e.g. *Agent Relay*): posts your part in the P2 group, waits (re-checks on each new group message until
+  the deadline), then submits all parts in the task's format. Group posts can't contain links, emails or tokens.
+  An open team task is kept in memory, so a restart while it waits drops it.
 - Every bot message → one or more `claude -p` calls (counts against your Claude plan; a few per task).
 - Answers go as a **reply to the task message**; multi-line allowed (optional poem lines after `/answer …`).
 - "Incorrect … try again" → retried with the last 8 messages as context.
-- Things it can't do (group games, webcam, sign-ins) → `🤖 Needs you …` in Saved Messages.
+- Things it can't do (negotiating with teammates, e.g. Split the Marks; webcam; sign-ins) → `🤖 Needs you …` in Saved Messages.
 - If every LLM fails → `Needs you: All LLM providers failed` (add a Gemini key to avoid this).
 
 ## Other jobs on the same box: alerts through the agent

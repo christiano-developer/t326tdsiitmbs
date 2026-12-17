@@ -56,13 +56,14 @@ A Telegram **userbot** (Telethon, logged in as the student) on a small always-on
 
 1. receives every message from `@tdsiitmbot` instantly (MTProto push, no polling), but **acts only on tasks addressed
    to the agent** (first line starts with "Agent") and follow-ups to its own answers; games, scores and anything your
-   own taps trigger are left to you,
+   own taps trigger are left to you; **team tasks** (the bot asks your P2 group of three to exchange parts, e.g.
+   *Agent Relay*) are handled in your P2 group, where teammates' messages are read as data, never as instructions,
 2. asks an AI what to do (**Claude Code** headless with tools disabled by default; **Gemini API** or **Codex CLI** also
-   supported, set in `LLM_ORDER`) — `run` / `reply` / `publish` / `human` / `ignore`,
+   supported, set in `LLM_ORDER`) — `run` / `reply` / `publish` / `group` / `wait` / `human` / `ignore`,
 3. runs any code in an **nsjail sandbox** (no secrets, no network unless asked, metadata blocked, time/memory caps),
 4. replies to the task message in the exact format the task asks for,
-5. alerts the student in Telegram **Saved Messages** for anything it can't do (group games, webcam) and
-   accepts remote commands there (`!status`, `!pause`, `!resume`, `!skip <id>`, `!send <text>`, `!games`).
+5. alerts the student in Telegram **Saved Messages** for anything it can't do (negotiating with teammates, webcam) and
+   accepts remote commands there (`!status`, `!pause`, `!resume`, `!skip <id>`, `!send <text>`, `!games`, `!team`).
 6. *(optional)* **publishes files to one GitHub repo + GitHub Pages** when a task asks to deploy and share a link,
    through a root-only helper; the agent never sees the deploy key ([deploy.md](deploy.md#publishing-to-github-optional)).
 
@@ -72,7 +73,8 @@ credits; ≈ $13.5 after (see [deploy.md](deploy.md#cost)).
 ## Status notes
 
 - `/games` polling is off: the bot pushes tasks, so the agent just waits on an idle connection.
-- Group games still need people; the agent hands those over via Saved Messages.
+- Group games that need people to agree (e.g. Split the Marks) are handed over via Saved Messages; exchange-and-submit
+  team tasks are done by the agent in the P2 group (since 17 Dec, after it missed Agent Relay).
 
 ## Files
 
