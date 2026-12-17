@@ -11,6 +11,7 @@ at deploy time.
 | [q-cf-pages-deploy-server](q-cf-pages-deploy-server/) | 1 | yes | solved | `https://<word>-site.pages.dev` |
 | [q-hf-spaces-deploy-server](q-hf-spaces-deploy-server/) | 1 | yes | solved | `https://huggingface.co/spaces/<user>/<word>-site` + `https://huggingface.co/spaces/<user>/<word>-app` |
 | [q-telegram-bot-server](q-telegram-bot-server/) | 1 | no | solved | `https://t.me/tds_<tag>_bot` |
+| [q-fix-idor-api-server](q-fix-idor-api-server/) | 1 | yes | solved | `https://<word>-notes.<your-subdomain>.workers.dev` |
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
