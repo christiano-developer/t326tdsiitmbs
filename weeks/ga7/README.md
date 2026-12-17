@@ -12,6 +12,7 @@ at deploy time.
 | [q-hf-spaces-deploy-server](q-hf-spaces-deploy-server/) | 1 | yes | solved | `https://huggingface.co/spaces/<user>/<word>-site` + `https://huggingface.co/spaces/<user>/<word>-app` |
 | [q-telegram-bot-server](q-telegram-bot-server/) | 1 | no | solved | `https://t.me/tds_<tag>_bot` |
 | [q-fix-idor-api-server](q-fix-idor-api-server/) | 1 | yes | solved | `https://<word>-notes.<your-subdomain>.workers.dev` |
+| [q-jwt-triage-server](q-jwt-triage-server/) | 1 | no | solved | `expired valid wrong_issuer not_yet_valid not_yet_valid valid wrong_audience missing_exp` |
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
