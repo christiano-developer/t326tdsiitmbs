@@ -33,7 +33,10 @@ WATCH = 15           # polling while the agent runs
 MARGIN = 75          # seconds kept free before the deadline to publish and submit
 RESUBMIT = 60        # at most one interim submit per this many seconds
 NO_DEADLINE = 1200   # agent time per attempt when no deadline is known
-MAX_ATTEMPTS = 6
+MAX_ATTEMPTS = 6     # agent runs per window (a run whose report could not be submitted does not count)
+NOTIFY_EVERY = 600   # while submits keep failing, Telegram gets at most one message per this many seconds
+# What the exam page asks for: a public GitHub link to report.json at the repo root, at a full 40-character commit.
+LINK_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/blob/[0-9a-f]{40}/report\.json$")
 MIN_RUN = 60         # do not start an attempt with less agent time than this
 FILES = ("report.json", "README.md", "extract.txt", "deadline.txt")
 KEYPROXY = os.environ.get("GA6_KEYPROXY", "").rstrip("/")   # e.g. http://127.0.0.1:8765; empty = direct (old) mode
@@ -272,7 +275,8 @@ def git(repo, *args):
 
 
 def publish(work, cfg, report=None):
-    """Commit report.json, README.md and extract.txt to the public repo; return the commit permalink."""
+    """Commit report.json, README.md and extract.txt at the ROOT of the public repo (as the exam page's example
+    link .../blob/COMMIT/report.json shows); return the commit permalink."""
     repo, name = RUNS / "publish", cfg["GH_REPO"]
     if not repo.exists():
         # SSH deploy key (~/.ssh/id_ed25519) with write access to this one repo
@@ -280,18 +284,23 @@ def publish(work, cfg, report=None):
                        capture_output=True, timeout=90)
     else:
         git(repo, "pull", "--quiet", "--rebase")
-    dest = repo / work.name
-    dest.mkdir(exist_ok=True)
-    (dest / "report.json").write_text(scrub(json.dumps(report or load_report(work), indent=2), cfg) + "\n")
+    (repo / "report.json").write_text(scrub(json.dumps(report or load_report(work), indent=2), cfg) + "\n")
     for f in ("README.md", "extract.txt"):
         src = work / f
         body = src.read_text(errors="replace") if src.exists() else "Extracted by an unattended coding agent.\n"
-        (dest / f).write_text(scrub(body, cfg))
-    git(repo, "add", "--", work.name)
+        (repo / f).write_text(scrub(body, cfg))
+    git(repo, "add", "--", "report.json", "README.md", "extract.txt")
     if subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--quiet"]).returncode:
         git(repo, "commit", "--quiet", "-m", f"ga6 chart report {work.name}")
         git(repo, "push", "--quiet", "origin", "HEAD")
-    return f"https://github.com/{name}/blob/{git(repo, 'rev-parse', 'HEAD')}/{work.name}/report.json"
+    sha = git(repo, "rev-parse", "HEAD")
+    tree = set(git(repo, "ls-tree", "--name-only", sha).split("\n"))
+    missing = {"report.json", "README.md", "extract.txt"} - tree
+    link = f"https://github.com/{name}/blob/{sha}/report.json"
+    if missing or not LINK_RE.match(link):
+        raise RuntimeError(f"published commit is not in the required shape (missing at root: {sorted(missing)}, "
+                           f"link {link})")
+    return link
 
 
 def handle_window(cfg, status):
@@ -326,24 +335,52 @@ def handle_window(cfg, status):
     l0 = left()
     notify(f"Chart is open, {f'{int(l0 // 60)} min left' if l0 is not None else 'no deadline given'}. Starting the agent.")
     sent, sent_at, res = None, 0.0, None
+    fail = {"count": 0, "last_try": 0.0, "last_notify": 0.0, "error": "", "report": None}
 
     def submit(rep):
-        nonlocal sent, sent_at
-        link = publish(work, cfg, rep)
-        r = http("submit", cfg, {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "url": link})
-        sent, sent_at = rep, time.time()
-        notify(f"Submitted: {r.get('correct')}/{r.get('total')} exact, best mark {r.get('score')}")
+        """Publish and submit; on failure remember the report so it is retried until the window closes."""
+        nonlocal sent, sent_at, res
+        fail["last_try"] = time.time()
+        try:
+            link = publish(work, cfg, rep)
+            r = http("submit", cfg, {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "url": link})
+        except Exception as e:
+            fail["count"] += 1
+            fail["error"], fail["report"] = scrub(str(e), cfg)[:300], rep
+            if fail["count"] == 1 or time.time() - fail["last_notify"] >= NOTIFY_EVERY:
+                fail["last_notify"] = time.time()
+                notify(f"Submit failed ({fail['count']}x so far; retrying every {RESUBMIT} s until the chart "
+                       f"closes): {fail['error'][:200]}")
+            else:
+                log(f"Submit failed again ({fail['count']}x): {fail['error'][:200]}")
+            return None
+        if fail["count"]:
+            notify(f"Submit worked after {fail['count']} failed tries.")
+        fail.update(count=0, report=None)
+        sent, sent_at, res = rep, time.time(), r
+        notify(f"Submitted {link}: {r.get('correct')}/{r.get('total')} exact, best mark {r.get('score')}")
         return r
 
     def perfect(r):
         return bool(r and r.get("total") and r.get("correct") == r.get("total")) or st["score"] >= 1
 
-    feedback = ""
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    feedback, attempt = "", 0
+    while True:
         refresh()
         l = left()
-        if not st["active"] or perfect(res) or (l is not None and l < MARGIN + MIN_RUN):
+        if not st["active"] or perfect(res) or (l is not None and l < MARGIN):
             break
+        if fail["report"] is not None:
+            # A good report exists but the server would not take it. Re-running the agent cannot fix that:
+            # keep re-submitting it until it is accepted or the chart closes.
+            if time.time() - fail["last_try"] >= RESUBMIT:
+                submit(fail["report"])
+            else:
+                time.sleep(WATCH)
+            continue
+        if attempt >= MAX_ATTEMPTS or (l is not None and l < MARGIN + MIN_RUN):
+            break
+        attempt += 1
         budget = l - MARGIN if l is not None else NO_DEADLINE
         work = RUNS / f"{stamp}-try{attempt}"
         log(f"attempt {attempt}: agent has {int(budget)} s")
@@ -358,11 +395,8 @@ def handle_window(cfg, status):
         while True:
             finished = proc.poll() is not None
             rep = try_report(work)
-            if rep and rep != sent and (finished or time.time() - sent_at >= RESUBMIT):
-                try:
-                    res = submit(rep)
-                except Exception as e:
-                    notify(f"Submit failed: {scrub(str(e), cfg)[:200]}")
+            if rep and rep != sent and (finished or time.time() - max(sent_at, fail["last_try"]) >= RESUBMIT):
+                submit(rep)
                 if perfect(res):
                     stop_agent(proc)
                     return True
@@ -387,6 +421,9 @@ def handle_window(cfg, status):
             feedback = "it did not write a valid report.json in time. Write report.json early and update it."
         elif res and try_report(work) == sent:
             feedback = f"the grader accepted only {res.get('correct')} of {res.get('total')} values."
+    if fail["report"] is not None:
+        notify(f"The chart closed and the server never accepted the report ({fail['count']} tries). Last error: "
+               f"{fail['error'][:200]}. The last commit link is in watcher.log.")
     return perfect(res)
 
 
@@ -397,7 +434,7 @@ def publish_test(cfg):
     (work / "extract.txt").write_text("No extraction: this checks that the watcher can push.\n")
     try:
         link = publish(work, cfg, {"assignment": "SELFTEST", "values": {"D01": 1}})
-        log(f"PUBLISH TEST PASSED: {link}")
+        log(f"PUBLISH TEST PASSED (report.json, README.md, extract.txt at the repo root): {link}")
         return 0
     except subprocess.CalledProcessError as e:
         log(f"PUBLISH TEST FAILED: {e.cmd[:4]} {scrub(str(e.stderr or e.stdout or ''), cfg)[:300]}")

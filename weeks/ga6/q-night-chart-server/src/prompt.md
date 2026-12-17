@@ -14,4 +14,6 @@ Files to write in the current directory:
 - `extract.txt`: the JavaScript used or reproducible steps. Use `<chart-url>` instead of the real URL.
 - `README.md`: two or three lines on the method.
 
+You do not need git or GitHub: the watcher publishes these three files at the root of a public GitHub repo and submits the commit link for you. Do not write changes.txt just because the page asks for GitHub publishing.
+
 Never put the URL, any token or any email address into those files. Verify the count of dates against the chart before finishing.
