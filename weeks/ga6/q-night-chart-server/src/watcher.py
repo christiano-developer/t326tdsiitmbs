@@ -36,6 +36,9 @@ NO_DEADLINE = 1200   # agent time per attempt when no deadline is known
 MAX_ATTEMPTS = 6     # agent runs per window (a run whose report could not be submitted does not count)
 NOTIFY_EVERY = 600   # while submits keep failing, Telegram gets at most one message per this many seconds
 # What the exam page asks for: a public GitHub link to report.json at the repo root, at a full 40-character commit.
+REQUIRED = ("report.json", "README.md", "extract.txt")
+INTERNAL = {"changes.txt", "deadline.txt", "chart_url.txt", "question.txt", "agent.log"}   # never published
+READBACK_TRIES = 8   # after a push, read the files back from GitHub's public URLs (5 s apart) before submitting
 LINK_RE = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/blob/[0-9a-f]{40}/report\.json$")
 MIN_RUN = 60         # do not start an attempt with less agent time than this
 FILES = ("report.json", "README.md", "extract.txt", "deadline.txt")
@@ -274,6 +277,33 @@ def git(repo, *args):
                           timeout=90).stdout.strip()
 
 
+def extra_files(work):
+    """Files the live question text names (beyond the usual three) that the agent wrote: published at the root too."""
+    named = set(re.findall(r"\b[\w-]+\.(?:json|md|txt|csv|py|js|html|ya?ml)\b", QUESTION["text"] or ""))
+    return sorted(f for f in named - set(REQUIRED) - INTERNAL
+                  if (work / f).is_file() and "/" not in f and not f.startswith("."))
+
+
+def read_back(name, sha, files, expected):
+    """Like the grader: fetch each file at this commit from GitHub's public raw URLs, without credentials."""
+    for i in range(READBACK_TRIES):
+        bad = []
+        for f in files:
+            url = f"https://raw.githubusercontent.com/{name}/{sha}/{f}"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={"Cache-Control": "no-cache"}),
+                                            timeout=20) as r:
+                    body = r.read().decode("utf-8", "replace")
+                if f == "report.json" and json.loads(body) != expected:
+                    bad.append(f"{f} (different content)")
+            except Exception as e:
+                bad.append(f"{f} ({str(e)[:60]})")
+        if not bad:
+            return
+        time.sleep(5)
+    raise RuntimeError(f"GitHub does not serve the commit publicly yet: {', '.join(bad)}")
+
+
 def publish(work, cfg, report=None):
     """Commit report.json, README.md and extract.txt at the ROOT of the public repo (as the exam page's example
     link .../blob/COMMIT/report.json shows); return the commit permalink."""
@@ -284,27 +314,45 @@ def publish(work, cfg, report=None):
                        capture_output=True, timeout=90)
     else:
         git(repo, "pull", "--quiet", "--rebase")
-    (repo / "report.json").write_text(scrub(json.dumps(report or load_report(work), indent=2), cfg) + "\n")
-    for f in ("README.md", "extract.txt"):
+    final = json.loads(scrub(json.dumps(report or load_report(work)), cfg))
+    (repo / "report.json").write_text(json.dumps(final, indent=2) + "\n")
+    extras = extra_files(work)
+    for f in ("README.md", "extract.txt", *extras):
         src = work / f
         body = src.read_text(errors="replace") if src.exists() else "Extracted by an unattended coding agent.\n"
         (repo / f).write_text(scrub(body, cfg))
-    git(repo, "add", "--", "report.json", "README.md", "extract.txt")
+    git(repo, "add", "--", *REQUIRED, *extras)
     if subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--quiet"]).returncode:
         git(repo, "commit", "--quiet", "-m", f"ga6 chart report {work.name}")
         git(repo, "push", "--quiet", "origin", "HEAD")
     sha = git(repo, "rev-parse", "HEAD")
     tree = set(git(repo, "ls-tree", "--name-only", sha).split("\n"))
-    missing = {"report.json", "README.md", "extract.txt"} - tree
+    missing = (set(REQUIRED) | set(extras)) - tree
     link = f"https://github.com/{name}/blob/{sha}/report.json"
     if missing or not LINK_RE.match(link):
         raise RuntimeError(f"published commit is not in the required shape (missing at root: {sorted(missing)}, "
                            f"link {link})")
+    read_back(name, sha, [*REQUIRED, *extras], final)
+    if extras:
+        log(f"also published, as the question names them: {', '.join(extras)}")
     return link
+
+
+def requirement_check():
+    """Warn if the live question text no longer matches what publish() does (then a human should look)."""
+    t = (QUESTION["text"] or "").lower()
+    if not t:
+        return
+    expected = ["report.json", "readme.md", "extract.txt", "commit"]
+    gone = [w for w in expected if w not in t]
+    if gone:
+        notify(f"Heads-up: the chart question no longer mentions {', '.join(gone)}. The watcher still publishes "
+               f"report.json, README.md, extract.txt at the repo root; check the question.")
 
 
 def handle_window(cfg, status):
     check_question("window opened")
+    requirement_check()
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     chart = f"{api()}{PATHS['chart']}?" + urllib.parse.urlencode(
         {"email": cfg["EMAIL"], "quizSign": cfg["QUIZ_SIGN"], "questionId": QID})
@@ -428,6 +476,7 @@ def handle_window(cfg, status):
 
 
 def publish_test(cfg):
+    """Pushes a dummy report to the root of the repo and reads it back publicly (the next real run overwrites it)."""
     work = RUNS / f"selftest-{datetime.now():%Y%m%d-%H%M%S}"
     work.mkdir(parents=True)
     (work / "README.md").write_text("Publishing self-test of the GA6 watcher. Not a chart answer.\n")
