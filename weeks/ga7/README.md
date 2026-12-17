@@ -4,6 +4,10 @@ Generalised teammate how-to for GA7. No emails, roll numbers or live URLs — us
 placeholders shown. Code that must emit an identifying value reads it from an env var
 at deploy time.
 
+| Question | Marks | Deploy | Status | Answer |
+|----------|-------|--------|--------|--------|
+| [q-diamond-price-mean](q-diamond-price-mean/) | 1 | no | solved | `3682` |
+
 ## 1. Bypassing a client-side "check lock" (debugger)
 
 A grader can gate its Check behind a closure boolean re-set on every page load
