@@ -111,6 +111,12 @@ You can close the tab at any time; everything below keeps running.
 **The question:** a chart opens at an unannounced hour for a short time. You must read exact values off it, publish
 `report.json` + `README.md` + `extract.txt` to a **public** GitHub repo, and submit a permalink to that commit.
 
+!!! warning "The files must be at the repo root"
+    The link must be `https://github.com/<you>/<repo>/blob/<full 40-character commit>/report.json`, with
+    `README.md` and `extract.txt` next to it **at the root of that same commit**. On 17 Dec, reports in a subfolder
+    (`…/blob/<sha>/some-folder/report.json`) got no marks even though the values were right. The watcher now publishes
+    at the root, checks the link's shape, and reads the files back from GitHub's public URLs before it submits.
+
 **How the watcher solves it:**
 
 ```mermaid
@@ -129,7 +135,7 @@ flowchart LR
 | Part | Does | Can't |
 |---|---|---|
 | key proxy (`keyproxy.py`, user `ga6key`) | the only process with your email and token: adds them to requests to the exam site, swaps them for placeholders in everything that comes back | be reached by anyone but user `ga6` |
-| `watcher.py` (plain Python) | polls, tracks the deadline every 15 s, validates, pushes, submits (all through the proxy), retries (up to 6) until full marks or time's up, alerts | read charts, see your token |
+| `watcher.py` (plain Python) | polls, tracks the deadline every 15 s, validates, pushes the 3 files to the repo **root**, reads them back publicly, submits (through the proxy), re-runs the agent (up to 6) until full marks, keeps re-submitting a rejected report until the chart closes, alerts | read charts, see your token |
 | Claude Code + Playwright MCP | opens the chart (through the proxy) in a fresh headless browser, finds exact values (page text, data, JS state, hover), writes the 3 files | use a shell, the web, git, read secret folders, or see your token |
 
 ### 2.1 Install
@@ -182,19 +188,27 @@ it or paste it into a chat.
 
 ```bash
 sudo ga6-watcher --check          # → key proxy …: OK, then status OK: active=False best score=0
-sudo ga6-watcher --publish-test   # → PUBLISH TEST PASSED: https://github.com/<you>/tds-ga6-chart/blob/<sha>/…
+sudo ga6-watcher --publish-test   # → PUBLISH TEST PASSED (… at the repo root): https://github.com/<you>/tds-ga6-chart/blob/<sha>/report.json
 sudo ga6-watcher --test           # → LEAK CHECK: clean, TEST PASSED: 12/12 exact   (token-protected mock chart, ~20-60 s)
 sudo systemctl enable --now tds-ga6-watcher
 sudo tail -f /opt/ga6/watcher.log # → watching / alive: active=False …
 ```
 
 Don't start the service until all three pass. `--test` is the real check that Claude, the browser and the prompt
-work together.
+work together; `--publish-test` is the real check of the GitHub side (it pushes a dummy report to the root and reads
+it back; the next real run overwrites it).
 
 ### 2.6 What you'll see
 
-- Nothing, until the chart opens. Then: *Chart is open, N min left* → *Submitted: N/M exact, best mark …* (Telegram
-  if P2 is on the box, always in `watcher.log`).
+- Nothing, until the chart opens. Then: *Chart is open, N min left* → *Submitted <link>: N/M exact, best mark …*
+  (Telegram if P2 is on the box, always in `watcher.log`).
+- *Submit failed (1x so far; retrying every 60 s until the chart closes): …* → the server rejected a report. The
+  watcher keeps re-submitting the same report (it doesn't burn agent runs on it), sends at most one alert every
+  10 minutes, then *Submit worked after N failed tries* or, at close, *the server never accepted the report*. Open
+  the link from `watcher.log`; if the values look right, post it where the course asks.
+- *Heads-up: the chart question no longer mentions …* → the question's wording changed in a way the watcher doesn't
+  handle by itself; read the question on the exam page. (Extra files the question names are written and published
+  automatically.)
 - *Watcher cannot read the chart status* → your token may have expired: get a fresh link (2.4) and run
   `sudo ga6-secrets` again. If it says *key proxy down*: `sudo systemctl restart tds-ga6-keyproxy`.
 - After the GA6 deadline: `sudo systemctl disable --now tds-ga6-watcher` and delete the deploy key on GitHub.
