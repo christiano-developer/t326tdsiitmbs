@@ -9,6 +9,7 @@ at deploy time.
 | [q-diamond-price-mean](q-diamond-price-mean/) | 1 | no | solved | `3682` |
 | [q-cf-worker-deploy-server](q-cf-worker-deploy-server/) | 1 | yes | solved | `https://<word>-api.<your-subdomain>.workers.dev` |
 | [q-cf-pages-deploy-server](q-cf-pages-deploy-server/) | 1 | yes | solved | `https://<word>-site.pages.dev` |
+| [q-hf-spaces-deploy-server](q-hf-spaces-deploy-server/) | 1 | yes | solved | `https://huggingface.co/spaces/<user>/<word>-site` + `https://huggingface.co/spaces/<user>/<word>-app` |
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
@@ -47,12 +48,12 @@ the check re-runs on Save, so flip it on the **live instance**:
 
 - Static Space: `--sdk static`, `index.html` with exactly one `<meta name="tds-code" content="...">`.
 - Gradio Space: `app.py` exposing an endpoint (`api_name="calc"`) that parses `"4,9,15,2"` and
-  returns `{"code": "...", "<op>": N}` as whole numbers; wake the Space (free CPU sleeps) just
+  returns `{"code": "...", "<op>": N}` as whole numbers; wake the Space (it sleeps when idle) just
   before Check/Save.
-- **Note (Dec 2026):** HF now requires a paid plan for new Gradio/Docker Spaces on free
-  `cpu-basic` (create → 402; a Gradio Space stays PAUSED with
-  `Quota exceeded for flavor cpu-basic: limit=0`). Static Spaces remain free. Confirm a free,
-  grader-accepted path before paying.
+- **Free route (Dec 2026):** new Gradio Spaces on `cpu-basic` need a paid plan (create → 402, or PAUSED with
+  `Quota exceeded for flavor cpu-basic: limit=0`). **ZeroGPU** hardware is free for accounts with a verified
+  email that are over 30 days old (max 2 Spaces). It needs a `@spaces.GPU` function, plus `spaces` and `torch`
+  in `requirements.txt`. Working code: [q-hf-spaces-deploy-server](q-hf-spaces-deploy-server/final.md).
 - `hf auth login`; `hf repos create <name> --type space --sdk gradio|static`;
   `hf upload <user>/<name> <file> --repo-type space`.
 
