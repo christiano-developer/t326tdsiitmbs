@@ -13,6 +13,8 @@
   Only the course bot and you give instructions; teammates' messages are read as data (e.g. their fragments), never
   obeyed. Open team tasks wait for teammates and are re-checked when the group gets new messages, until the deadline.
     !team  (show)   !team auto   !team <chat id>
+- You can also instruct it in plain words from Saved Messages:  !do say hi to the group   (posts in the P2 group or
+  to the bot as you; the AI writes the message; nothing else can trigger this).
 """
 import asyncio, collections, hashlib, json, os, re, time, traceback
 from datetime import datetime, timezone, timedelta
@@ -164,9 +166,10 @@ def parse_deadline(text):
         return None
 
 
-async def handle_task(msg_id, text, context=None, team=False):
-    tid = f"m{msg_id}"
-    transcript = [{"role": "task", "text": text, "when": now_ist()}]
+async def handle_task(msg_id, text, context=None, team=False, owner=False):
+    """owner=True: an instruction you typed in Saved Messages (!do …), not a bot task."""
+    tid = f"me{msg_id}" if owner else f"m{msg_id}"
+    transcript = [{"role": "owner" if owner else "task", "text": text, "when": now_ist()}]
     if context:
         transcript.insert(0, {"role": "context", "text": context})
     if team:
@@ -175,7 +178,7 @@ async def handle_task(msg_id, text, context=None, team=False):
     if recent:
         transcript.insert(0, {"role": "context", "text": "RECENT CHAT WITH THE COURSE BOT (oldest first):\n" +
                               "\n---\n".join(f"{who}: {t[:1200]}" for who, t in recent)})
-    log({"event": "task", "id": tid, "text": text[:2000], "team": team})
+    log({"event": "owner_instruction" if owner else "task", "id": tid, "text": text[:2000], "team": team})
     for step in range(MAX_STEPS):
         if state["paused"]:
             log({"event": "paused_skip", "id": tid})
@@ -189,7 +192,7 @@ async def handle_task(msg_id, text, context=None, team=False):
             pending_team.pop(tid, None)
             return
         if action == "wait":
-            if team:
+            if team and not owner:
                 dl = parse_deadline(text) or time.time() + 12 * 3600
                 pending_team.setdefault(tid, {"msg_id": msg_id, "text": text, "deadline": dl, "wake": None})
                 log({"event": "team_wait", "id": tid, "why": decision.get("why"),
@@ -227,14 +230,14 @@ async def handle_task(msg_id, text, context=None, team=False):
                 transcript.append({"role": "result", "result": {"ok": False, "error": "reply must be one non-empty line"}})
                 continue
             conf = float(decision.get("confidence", 1))
-            if conf < MIN_CONF:
+            if conf < MIN_CONF and not owner:
                 await alert(f"Low confidence ({conf:.2f}) [{tid}]. Sending in {HOLD_SECONDS}s unless you send "
                             f"`!skip {tid}`:\n{reply}\n\nTask:\n{text[:1000]}")
                 await asyncio.sleep(HOLD_SECONDS)
                 if tid in state["skip"]:
                     log({"event": "skipped_by_user", "id": tid})
                     return
-            if await send_to_bot(reply, reply_to=msg_id):
+            if await send_to_bot(reply, reply_to=None if owner else msg_id):
                 pending_team.pop(tid, None)
                 state["handled"] += 1
                 state["last"] = {"id": tid, "reply": reply, "at": now_ist()}
@@ -264,10 +267,10 @@ def addressed_to_agent(event, text):
     return any(tid in text for a in recent for tid in a[2])
 
 
-async def run_locked(msg_id, text, context=None, team=False):
+async def run_locked(msg_id, text, context=None, team=False, owner=False):
     async with bot_lock:
         try:
-            await handle_task(msg_id, text, context, team)
+            await handle_task(msg_id, text, context, team, owner)
         except Exception as e:
             log({"event": "error", "error": str(e), "tb": traceback.format_exc()[-2000:]})
             await alert(f"Agent error on m{msg_id}: {e}")
@@ -369,6 +372,9 @@ async def on_control(event):
     elif cmd == "!send" and arg:
         await client.send_message(COURSE_BOT, arg); history.append(("ME (student, manual)", arg))
         await event.reply("🤖 sent")
+    elif cmd == "!do" and arg:
+        await event.reply("🤖 on it")
+        asyncio.create_task(run_locked(event.id, arg.strip(), team=True, owner=True))
     elif cmd == "!team":
         if arg.strip() == "auto":
             msg = await find_team_group(None)
