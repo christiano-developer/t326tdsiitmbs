@@ -35,15 +35,21 @@ the chart itself.
 ## Final answer
 
 ```
-(not submitted yet: the chart has not opened)
+https://github.com/christiano-developer/tds-ga6-chart/blob/4a7a2a096581611aa250c97b0c18a3362a5a7864/20261217-030012-try6/report.json
 ```
+
+17 Dec, 03:06 IST: right values, but `report.json` was in a subfolder, so no marks. Fixed the same day (files at the
+repo root); waiting for the next window.
 
 ## Status notes
 
 - Runs on the Project 2 AWS EC2 box (Ubuntu 24.04 arm64, t4g.small) as systemd service `tds-ga6-watcher`.
 - Tested on the box (13 Dec 2026): status check OK, publish to the report repo OK, mock chart **12/12 exact**,
   alerts reach Telegram through the P2 agent.
-- **Not yet verified against the real chart**: it had not opened when this was written.
+- **Real chart, 17 Dec 03:00 IST:** the agent read all 12 values (same in all 6 runs), but every submit got HTTP 400
+  (a server error that night) and the report was in a subfolder, which TDS does not grade. Fixed: the 3 files go at
+  the repo root, are read back from GitHub's public URLs before submitting, and a rejected report is re-submitted
+  until the chart closes ([approaches.md](approaches.md#the-first-real-window-17-dec-and-the-fixes)).
 - History: first built on 12 Dec as a Mac job driving Chrome; moved to the server on 13 Dec after the Mac dropped
   off the network twice (see [approaches.md](approaches.md)).
 

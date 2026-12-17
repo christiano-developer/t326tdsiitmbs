@@ -110,6 +110,26 @@ manual choice: unset `GA6_KEYPROXY` in the service and put `EMAIL` / `QUIZ_SIGN`
 Secrets (`EMAIL`, `QUIZ_SIGN`, the Claude and GitHub logins) were typed by the student on the box, never through a
 chat. Since 16 Dec the email and token sit only in the key proxy's root-only file (`sudo ga6-secrets`).
 
+## The first real window (17 Dec) and the fixes
+
+- The chart opened at 03:00 IST (deadline 06:00). The agent read all 12 values in each of its 6 runs, with the same
+  numbers every time, and the watcher pushed and submitted 12 times between 03:00 and 03:06. Every submit got
+  `HTTP 400 {"error":"Use a public GitHub link to report.json at an immutable 40-character commit SHA (not main)."}`.
+- TDS later confirmed a server error that night and graded reports linked in the Discourse thread, but **not** reports
+  in a subfolder. The watcher put each run in its own folder (`…/blob/<sha>/20261217-030012-try6/report.json`), so
+  this one got no marks although the values were right. The question's example link (`…/blob/COMMIT/report.json`) was
+  the only hint that the root was required; the mock test never published or submitted, so it could not catch this.
+- The watcher also gave up after 6 runs, though the server was rejecting the link, not the values, and then sat idle
+  for 3 hours while the chart was still open.
+- Fixes (17 Dec): the three files go at the **repo root**; the link must match `…/blob/<40 hex>/report.json`; after the
+  push the watcher reads the files back from GitHub's public raw URLs at that commit (as the grader would) before
+  submitting; a rejected but valid report is re-submitted every 60 s until the chart closes, without re-running the
+  agent; at most one alert per 10 minutes; files the live question names are also published; a heads-up if the
+  question stops mentioning a required file. Old run folders were removed from the report repo.
+- Checked: stand-in runs with a local git remote (rejected 3 times then accepted: 1 agent run; never accepted: retried
+  until close); read-back against GitHub (last night's commit fails it: no `report.json` at the root); on the box,
+  `--publish-test` passed with read-back and `--test` gave 12/12, leak check clean.
+
 ## Gotchas hit
 
 - A function named `http` in `watcher.py` shadowed `import http.server`; caught in a dry run.

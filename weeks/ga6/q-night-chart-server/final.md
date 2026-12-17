@@ -1,6 +1,7 @@
 # Final — q-night-chart-server
 
-> Status: tested on the server with a mock chart (12/12 exact). The real chart had not opened when this was written.
+> Status: the real chart opened on 17 Dec; the agent read all 12 values, but the report sat in a subfolder and got no
+> marks. Fixed the same day: files at the repo root, checked publicly before submitting ([approaches.md](approaches.md#the-first-real-window-17-dec-and-the-fixes)).
 > Repo folder: [weeks/ga6/q-night-chart-server](https://github.com/christiano-developer/t326tdsiitmbs/tree/ga6/weeks/ga6/q-night-chart-server)
 
 ## How to solve (for a teammate)
@@ -27,6 +28,8 @@ Then, as `setup.sh` prints at the end:
    watcher and its AI see placeholders (see [approaches.md](approaches.md#keeping-the-token-away-from-the-ai-16-dec)).
 4. **Test:** `sudo ga6-watcher --check`, `--publish-test`, `--test` → `key proxy …: OK`, `status OK`,
    `PUBLISH TEST PASSED`, `LEAK CHECK: clean`, `TEST PASSED: 12/12 exact`.
+   `--publish-test` pushes a dummy `report.json` to the **root** of your repo and reads it back from GitHub's public
+   URLs: the real grader needs `report.json`, `README.md` and `extract.txt` at the root of the linked commit.
 5. **Start:** `sudo systemctl enable --now tds-ga6-watcher`. Alerts go to `/opt/ga6/watcher.log`, and to Telegram if
    the Project 2 agent is on the same box.
 
@@ -1158,5 +1161,8 @@ TEST PASSED: 12/12 exact. Log: /home/ga6/tds-ga6-runs/test-<time>/agent.log
 ## Answer submitted
 
 ```
-(none yet)
+https://github.com/christiano-developer/tds-ga6-chart/blob/4a7a2a096581611aa250c97b0c18a3362a5a7864/20261217-030012-try6/report.json
 ```
+
+Submitted by the watcher on 17 Dec (03:06 IST, last of 12 tries). Not awarded: `report.json` was in a subfolder, not
+at the repo root. More windows are announced; the fixed watcher is running.
