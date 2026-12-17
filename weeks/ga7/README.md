@@ -15,6 +15,7 @@ at deploy time.
 | [q-jwt-triage-server](q-jwt-triage-server/) | 1 | no | solved | `expired valid wrong_issuer not_yet_valid not_yet_valid valid wrong_audience missing_exp` |
 | [q-cvss-score-server](q-cvss-score-server/) | 1 | no | solved | `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N 3.1 Low` |
 | [q-git-secret-review-server](q-git-secret-review-server/) | 1 | no | solved | `<40-character commit SHA> signing_key revoke` |
+| [q-mcp-tool-review-server](q-mcp-tool-review-server/) | 1 | no | solved | `<tool name> <new parameter> <64-character sha256>` |
 
 ## 1. Bypassing a client-side "check lock" (debugger)
 
