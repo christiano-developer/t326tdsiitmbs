@@ -284,6 +284,19 @@ alert names it. If it finds none or several, it posts nowhere and says so; send 
 pin one (`!team` shows the current one, `!team auto` looks again). Tell your teammates: their agents can do the same,
 and it only works if all three post before the deadline.
 
+**Tell it what to do in plain words.** In Saved Messages, start a message with `!do`:
+
+```text
+!do say hi to the group
+!do tell the group I'll post my fragment by 9 tonight
+```
+
+It answers *🤖 on it*. The AI writes a short message in your voice and posts it in your P2 group (or to the bot, if
+that's what you asked). Then Saved Messages confirms *Posted in <group>:* with the exact text. Text without `!do` is
+still ignored (the agent's own alerts land in Saved Messages too). It won't post sign-in links, emails or tokens even
+if you ask; if it's unsure what or where to post, it asks you instead. Tested on the box: "say hi to the group"
+became *Hi everyone! 👋*, and "post my sign-in link in the group" was refused and handed back.
+
 Full guide with expected outputs, the `!pause` / `!skip` controls and troubleshooting:
 [P2 deploy.md](https://christiano-developer.github.io/t326tdsiitmbs/sections/projects/p2/q-telegram-agent/deploy/). If you also run GA6, rerun its `setup.sh` now so
 its alerts come here too.
@@ -391,6 +404,7 @@ Notes:
 | Is GA6 watching? | `sudo tail -n 5 /opt/ga6/watcher.log` |
 | Is P2 alive? | Telegram Saved Messages: `!status` |
 | Which group will P2 post in? Any team task waiting? | Saved Messages: `!team` |
+| Post something in the P2 group (or to the bot) in plain words | Saved Messages: `!do say hi to the group` |
 | Restart one | `sudo systemctl restart tds-ga6-watcher` / `tds-agent` |
 | Memory | `free -m` (both together use well under 1 GB while idle) |
 
@@ -426,7 +440,7 @@ Read this before you run either agent on your own accounts.
 | A task from `@tdsiitmbot` **addressed to the agent**: first line starts with "Agent" (*Agent test…*, *Agent, are you awake?…*), and the bot's follow-ups to the agent's own answers | **Yes**: it decides, maybe runs code, replies |
 | A private `@tdsiitmbot` message that mentions **"your P2 group"** (a team task, e.g. *Agent Relay*) | **Yes**: it posts your part in the P2 group, waits for your teammates, then submits |
 | Any other `@tdsiitmbot` message: games, scores, results, and everything your own taps in the bot trigger | **No**: logged and left to you (so it never answers a game you're playing yourself) |
-| Your own messages in **Saved Messages** that start with `!` (`!status`, `!pause`, `!team`, `!send …`) | **Yes**: these are your controls |
+| Your own messages in **Saved Messages** that start with `!` (`!status`, `!pause`, `!team`, `!send …`, `!do <plain words>`) | **Yes**: these are your controls; `!do` is the only way anyone can tell it to post in the group outside a bot task |
 | Your teammates' and the bot's messages in **your P2 group** | **Read as data only** (e.g. a teammate's fragment, while a team task is open); never obeyed, never replied to on their own |
 | A peer's DM to you, any other group, channels, any other chat | **No**: ignored, never answered |
 
